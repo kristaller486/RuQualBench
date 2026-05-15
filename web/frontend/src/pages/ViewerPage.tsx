@@ -1,9 +1,9 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useMemo } from "react";
 import { useParams, Link, useSearchParams } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
 import { api } from "@/lib/api";
 import type { ModelResults, RunResults, DialogResult } from "@/types";
-import { cn } from "@/lib/utils";
+import { cn, ERROR_TYPE_COLORS, ERROR_TYPE_LABELS } from "@/lib/utils";
 import { Dashboard } from "@/components/viewer/Dashboard";
 import { AnswerViewer } from "@/components/viewer/AnswerViewer";
 
@@ -16,6 +16,14 @@ export function ViewerPage() {
   const tab = (searchParams.get("tab") as Tab) || "dashboard";
   const selectedRun = parseInt(searchParams.get("run") || "0", 10);
   const selectedDialog = parseInt(searchParams.get("dialog") || "0", 10);
+  const selectedErrorTypes = useMemo(
+    () => searchParams.get("errorTypes")?.split(",").filter(Boolean) ?? [],
+    [searchParams]
+  );
+  const selectedErrorTypeSet = useMemo(
+    () => new Set(selectedErrorTypes),
+    [selectedErrorTypes]
+  );
 
   const [data, setData] = useState<ModelResults | null>(null);
   const [runData, setRunData] = useState<RunResults | null>(null);
@@ -43,7 +51,7 @@ export function ViewerPage() {
   const setTab = useCallback(
     (t: Tab) => {
       if (t === "dashboard") {
-        updateParams({ tab: undefined, run: undefined, dialog: undefined });
+        updateParams({ tab: undefined, run: undefined, dialog: undefined, errorTypes: undefined });
       } else {
         updateParams({ tab: t });
       }
@@ -58,6 +66,25 @@ export function ViewerPage() {
 
   const setSelectedDialog = useCallback(
     (d: number) => updateParams({ dialog: d === 0 ? undefined : String(d) }),
+    [updateParams]
+  );
+
+  const toggleErrorType = useCallback(
+    (type: string) => {
+      const next = selectedErrorTypes.includes(type)
+        ? selectedErrorTypes.filter((t) => t !== type)
+        : [...selectedErrorTypes, type];
+
+      updateParams({
+        errorTypes: next.length > 0 ? next.join(",") : undefined,
+        dialog: undefined,
+      });
+    },
+    [selectedErrorTypes, updateParams]
+  );
+
+  const clearErrorTypes = useCallback(
+    () => updateParams({ errorTypes: undefined, dialog: undefined }),
     [updateParams]
   );
 
@@ -80,6 +107,45 @@ export function ViewerPage() {
       .finally(() => setLoadingRun(false));
   }, [modelId, selectedRun, tab]);
 
+  const errorTypeCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+
+    for (const result of runData?.results ?? []) {
+      for (const mistake of result.mistakes) {
+        counts.set(mistake.type, (counts.get(mistake.type) ?? 0) + 1);
+      }
+    }
+
+    return Array.from(counts.entries()).sort(([aType, aCount], [bType, bCount]) => {
+      if (aCount !== bCount) return bCount - aCount;
+      return (ERROR_TYPE_LABELS[aType] || aType).localeCompare(ERROR_TYPE_LABELS[bType] || bType);
+    });
+  }, [runData]);
+
+  const filteredResults = useMemo(() => {
+    const results = runData?.results ?? [];
+    const indexedResults = results.map((result, index) => ({ result, index }));
+
+    if (selectedErrorTypeSet.size === 0) {
+      return indexedResults;
+    }
+
+    return indexedResults.filter(({ result }) =>
+      result.mistakes.some((mistake) => selectedErrorTypeSet.has(mistake.type))
+    );
+  }, [runData, selectedErrorTypeSet]);
+
+  useEffect(() => {
+    if (tab !== "answers" || loadingRun || !runData?.results.length || filteredResults.length === 0) {
+      return;
+    }
+
+    const selectedVisible = filteredResults.some(({ index }) => index === selectedDialog);
+    if (!selectedVisible) {
+      setSelectedDialog(filteredResults[0].index);
+    }
+  }, [filteredResults, loadingRun, runData, selectedDialog, setSelectedDialog, tab]);
+
   if (loading) {
     return (
       <div className="flex items-center justify-center h-64 text-muted-foreground">
@@ -98,6 +164,10 @@ export function ViewerPage() {
 
   const currentResult: DialogResult | null =
     runData?.results?.[selectedDialog] ?? null;
+  const currentResultMatchesFilter =
+    !!currentResult &&
+    (selectedErrorTypeSet.size === 0 ||
+      currentResult.mistakes.some((mistake) => selectedErrorTypeSet.has(mistake.type)));
 
   return (
     <div className="max-w-[1600px] mx-auto px-6 py-6 flex flex-col h-[calc(100vh-57px)]">
@@ -123,7 +193,7 @@ export function ViewerPage() {
           )}
       </div>
 
-      <div className="flex items-center gap-2 mb-4 flex-shrink-0">
+      <div className="flex items-center gap-2 mb-4 flex-shrink-0 overflow-hidden">
         <button
           onClick={() => setTab("dashboard")}
           className={cn(
@@ -166,6 +236,49 @@ export function ViewerPage() {
             ))}
           </div>
         )}
+
+        {tab === "answers" && (
+          <div className="scrollbar-hidden flex min-w-0 flex-1 items-center gap-1 ml-auto overflow-x-auto whitespace-nowrap">
+            <span className="text-xs text-muted-foreground mr-1 shrink-0">Тип ошибки:</span>
+            {loadingRun ? (
+              <span className="text-xs text-muted-foreground shrink-0">загрузка...</span>
+            ) : errorTypeCounts.length === 0 ? (
+              <span className="text-xs text-muted-foreground shrink-0">ошибок нет</span>
+            ) : (
+              errorTypeCounts.map(([type, count]) => {
+                const active = selectedErrorTypeSet.has(type);
+
+                return (
+                  <button
+                    key={type}
+                    onClick={() => toggleErrorType(type)}
+                    className={cn(
+                      "shrink-0 px-2 py-0.5 rounded-full border text-xs font-medium transition-colors",
+                      active
+                        ? "border-transparent text-white"
+                        : "border-border text-muted-foreground hover:text-foreground hover:bg-secondary"
+                    )}
+                    style={
+                      active
+                        ? { backgroundColor: ERROR_TYPE_COLORS[type] || "#6b7280" }
+                        : undefined
+                    }
+                  >
+                    {ERROR_TYPE_LABELS[type] || type} · {count}
+                  </button>
+                );
+              })
+            )}
+            {selectedErrorTypes.length > 0 && (
+              <button
+                onClick={clearErrorTypes}
+                className="shrink-0 px-2 py-0.5 rounded-full text-xs text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
+              >
+                Сбросить
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {tab === "dashboard" && <Dashboard data={data} />}
@@ -176,14 +289,19 @@ export function ViewerPage() {
             className="w-[200px] flex-shrink-0 bg-card border border-border rounded-lg overflow-auto outline-none focus:ring-2 focus:ring-primary/30"
             tabIndex={0}
             onKeyDown={(e) => {
-              const count = runData?.results.length ?? 0;
+              const count = filteredResults.length;
               if (count === 0) return;
+              const currentFilteredIndex = filteredResults.findIndex(
+                ({ index }) => index === selectedDialog
+              );
+              const cursorIndex = currentFilteredIndex === -1 ? 0 : currentFilteredIndex;
+
               if (e.key === "ArrowDown") {
                 e.preventDefault();
-                setSelectedDialog(Math.min(selectedDialog + 1, count - 1));
+                setSelectedDialog(filteredResults[Math.min(cursorIndex + 1, count - 1)].index);
               } else if (e.key === "ArrowUp") {
                 e.preventDefault();
-                setSelectedDialog(Math.max(selectedDialog - 1, 0));
+                setSelectedDialog(filteredResults[Math.max(cursorIndex - 1, 0)].index);
               }
             }}
           >
@@ -193,14 +311,20 @@ export function ViewerPage() {
             <div className="p-1">
               {loadingRun ? (
                 <div className="p-4 text-xs text-muted-foreground">Загрузка...</div>
+              ) : filteredResults.length === 0 ? (
+                <div className="p-4 text-xs text-muted-foreground">
+                  {selectedErrorTypes.length > 0
+                    ? "Нет промптов с выбранными типами ошибок"
+                    : "Промптов нет"}
+                </div>
               ) : (
-                runData?.results.map((r, i) => {
-                  const total =
-                    (r.mistakes_count["3"] || 0) +
-                    (r.mistakes_count["2"] || 0) +
-                    (r.mistakes_count["1"] || 0);
-                  const hasL3 = (r.mistakes_count["3"] || 0) > 0;
-                  const hasL2 = (r.mistakes_count["2"] || 0) > 0;
+                filteredResults.map(({ result: r, index: i }) => {
+                  const visibleMistakes = selectedErrorTypeSet.size === 0
+                    ? r.mistakes
+                    : r.mistakes.filter((mistake) => selectedErrorTypeSet.has(mistake.type));
+                  const total = visibleMistakes.length;
+                  const hasL3 = visibleMistakes.some((mistake) => mistake.level === 3);
+                  const hasL2 = visibleMistakes.some((mistake) => mistake.level === 2);
 
                   return (
                     <button
@@ -239,11 +363,13 @@ export function ViewerPage() {
           </div>
 
           <div className="flex-1 overflow-auto">
-            {currentResult ? (
-              <AnswerViewer result={currentResult} />
+            {currentResult && currentResultMatchesFilter ? (
+              <AnswerViewer result={currentResult} selectedErrorTypes={selectedErrorTypes} />
             ) : (
               <div className="text-muted-foreground text-center py-16">
-                Выберите промпт слева
+                {selectedErrorTypes.length > 0
+                  ? "Нет промптов с выбранными типами ошибок"
+                  : "Выберите промпт слева"}
               </div>
             )}
           </div>

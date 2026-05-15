@@ -28,7 +28,7 @@ class ModelRecord(Base):
 
     id: Mapped[str] = mapped_column(String(128), primary_key=True)
     display_name: Mapped[str] = mapped_column(String(512), nullable=False)
-    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("true"))
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -110,7 +110,11 @@ class Database:
             raise RuntimeError("Database is not connected")
 
         async with self.session_factory.begin() as session:
-            stmt = insert(ModelRecord).values(id=model_id, display_name=display_name)
+            stmt = insert(ModelRecord).values(
+                id=model_id,
+                display_name=display_name,
+                enabled=False,
+            )
             stmt = stmt.on_conflict_do_update(
                 index_elements=[ModelRecord.id],
                 set_={"display_name": stmt.excluded.display_name},
@@ -164,7 +168,7 @@ class Database:
         async with self.session_factory() as session:
             row = await session.get(ModelRecord, model_id)
             if row is None:
-                return True
+                return False
             return row.enabled
 
     async def get_model_tags(self, model_id: str) -> Dict[str, str]:

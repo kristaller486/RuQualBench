@@ -49,6 +49,29 @@ class GenerateResponse:
     error: Optional[str] = None
 
 
+@dataclass
+class TransportUsageStats:
+    """Накопленная статистика расхода транспорта."""
+    requests: int = 0
+    usage_reported_requests: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    cost_usd: float = 0.0
+    cost_calculated_requests: int = 0
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "requests": self.requests,
+            "usage_reported_requests": self.usage_reported_requests,
+            "prompt_tokens": self.prompt_tokens,
+            "completion_tokens": self.completion_tokens,
+            "total_tokens": self.total_tokens,
+            "cost_usd": round(self.cost_usd, 8),
+            "cost_calculated_requests": self.cost_calculated_requests,
+        }
+
+
 class Transport(ABC):
     """Абстрактный базовый класс для транспортов"""
     
@@ -66,6 +89,23 @@ class Transport(ABC):
                        max_tokens: Optional[int] = None) -> str:
         """Генерирует ответ для одного запроса"""
         pass
+
+    async def generate_with_metadata(
+        self,
+        messages: List[Dict[str, str]],
+        temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
+    ) -> Tuple[str, Dict[str, Any]]:
+        """Генерирует ответ и возвращает доступные метаданные ответа."""
+        content = await self.generate(messages, temperature=temperature, max_tokens=max_tokens)
+        return content, {}
+
+    def reset_usage_stats(self) -> None:
+        """Сбрасывает накопленную статистику расхода, если транспорт её поддерживает."""
+
+    def get_usage_stats(self) -> Optional[Dict[str, Any]]:
+        """Возвращает накопленную статистику расхода, если транспорт её поддерживает."""
+        return None
     
     async def generate_batch(self, requests: List[GenerateRequest],
                              progress_callback: Optional[Callable[[], None]] = None) -> List[GenerateResponse]:
@@ -105,13 +145,105 @@ class LiteLLMTransport(Transport):
     def __init__(self, config: TransportConfig):
         super().__init__(config)
         # Импортируем здесь, чтобы не требовать litellm если не используется
-        from litellm import acompletion
+        from litellm import acompletion, completion_cost
         self._acompletion = acompletion
+        self._completion_cost = completion_cost
+        self._usage_stats = TransportUsageStats()
+
+    @staticmethod
+    def _get_value(obj: Any, key: str) -> Any:
+        if obj is None:
+            return None
+        if isinstance(obj, dict):
+            return obj.get(key)
+        if hasattr(obj, "get"):
+            try:
+                return obj.get(key)
+            except Exception:
+                pass
+        return getattr(obj, key, None)
+
+    @staticmethod
+    def _to_int(value: Any) -> Optional[int]:
+        if value is None:
+            return None
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
+
+    @staticmethod
+    def _to_float(value: Any) -> Optional[float]:
+        if value is None:
+            return None
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
+    def reset_usage_stats(self) -> None:
+        """Сбрасывает накопленную статистику расхода LiteLLM."""
+        self._usage_stats = TransportUsageStats()
+
+    def get_usage_stats(self) -> Dict[str, Any]:
+        """Возвращает накопленную статистику расхода LiteLLM."""
+        return self._usage_stats.to_dict()
+
+    def _extract_response_cost(self, response: Any, messages: List[Dict[str, str]], completion: Optional[str]) -> Optional[float]:
+        hidden_params = self._get_value(response, "_hidden_params")
+        hidden_cost = self._to_float(self._get_value(hidden_params, "response_cost"))
+        if hidden_cost is not None:
+            return hidden_cost
+
+        direct_cost = self._to_float(self._get_value(response, "response_cost"))
+        if direct_cost is not None:
+            return direct_cost
+
+        try:
+            return float(self._completion_cost(completion_response=response, model=self.config.model))
+        except Exception:
+            try:
+                return float(self._completion_cost(
+                    model=self.config.model,
+                    messages=messages,
+                    completion=completion or "",
+                ))
+            except Exception as exc:
+                logger.debug("Не удалось рассчитать стоимость LiteLLM ответа: %s", exc)
+                return None
+
+    def _record_usage(self, response: Any, messages: List[Dict[str, str]], completion: Optional[str]) -> None:
+        self._usage_stats.requests += 1
+
+        usage = self._get_value(response, "usage")
+        prompt_tokens = self._to_int(self._get_value(usage, "prompt_tokens"))
+        completion_tokens = self._to_int(self._get_value(usage, "completion_tokens"))
+        total_tokens = self._to_int(self._get_value(usage, "total_tokens"))
+        if total_tokens is None and prompt_tokens is not None and completion_tokens is not None:
+            total_tokens = prompt_tokens + completion_tokens
+
+        if prompt_tokens is not None or completion_tokens is not None or total_tokens is not None:
+            self._usage_stats.usage_reported_requests += 1
+            self._usage_stats.prompt_tokens += prompt_tokens or 0
+            self._usage_stats.completion_tokens += completion_tokens or 0
+            self._usage_stats.total_tokens += total_tokens or 0
+
+        cost = self._extract_response_cost(response, messages, completion)
+        if cost is not None:
+            self._usage_stats.cost_usd += cost
+            self._usage_stats.cost_calculated_requests += 1
     
     async def generate(self, messages: List[Dict[str, str]],
                        temperature: Optional[float] = None,
                        max_tokens: Optional[int] = None) -> str:
         """Генерирует ответ через LiteLLM"""
+        content, _ = await self.generate_with_metadata(messages, temperature=temperature, max_tokens=max_tokens)
+        return content
+
+    async def generate_with_metadata(self, messages: List[Dict[str, str]],
+                                     temperature: Optional[float] = None,
+                                     max_tokens: Optional[int] = None) -> Tuple[str, Dict[str, Any]]:
+        """Генерирует ответ через LiteLLM и возвращает finish_reason."""
         last_error = None
         
         for attempt in range(self.config.max_retries):
@@ -131,7 +263,13 @@ class LiteLLMTransport(Transport):
                     kwargs["extra_body"] = self.config.extra_body
                 
                 response = await self._acompletion(**kwargs)
-                return response.choices[0].message.content
+                choice = response.choices[0]
+                finish_reason = getattr(choice, "finish_reason", None)
+                metadata = {}
+                if finish_reason is not None:
+                    metadata["finish_reason"] = str(finish_reason)
+                self._record_usage(response, messages, choice.message.content)
+                return choice.message.content, metadata
                 
             except Exception as e:
                 last_error = e
@@ -180,6 +318,13 @@ class GoogleGenAITransport(Transport):
                        temperature: Optional[float] = None,
                        max_tokens: Optional[int] = None) -> str:
         """Генерирует ответ через Google GenAI"""
+        content, _ = await self.generate_with_metadata(messages, temperature=temperature, max_tokens=max_tokens)
+        return content
+
+    async def generate_with_metadata(self, messages: List[Dict[str, str]],
+                                     temperature: Optional[float] = None,
+                                     max_tokens: Optional[int] = None) -> Tuple[str, Dict[str, Any]]:
+        """Генерирует ответ через Google GenAI и возвращает finish_reason."""
         last_error = None
         contents, system_instruction = self._convert_messages_to_contents(messages)
         
@@ -203,8 +348,15 @@ class GoogleGenAITransport(Transport):
                         config=config
                     )
                 )
-                
-                return response.text
+
+                metadata = {}
+                candidates = getattr(response, "candidates", None)
+                if candidates:
+                    finish_reason = getattr(candidates[0], "finish_reason", None)
+                    if finish_reason is not None:
+                        metadata["finish_reason"] = getattr(finish_reason, "name", str(finish_reason))
+
+                return response.text, metadata
                 
             except Exception as e:
                 last_error = e
@@ -413,6 +565,20 @@ class GoogleGenAIBatchTransport(Transport):
         return responses
 
 
+def create_transport_from_config(config: TransportConfig, transport_type: str) -> Transport:
+    """Создает транспорт из готовой конфигурации."""
+    normalized_transport_type = transport_type.strip().lower()
+
+    if normalized_transport_type == "litellm":
+        return LiteLLMTransport(config)
+    if normalized_transport_type == "google_genai":
+        return GoogleGenAITransport(config)
+    if normalized_transport_type == "google_genai_batch":
+        return GoogleGenAIBatchTransport(config)
+
+    raise ValueError(f"Неизвестный тип транспорта: {transport_type}")
+
+
 def create_transport(prefix: str) -> Transport:
     """
     Фабрика для создания транспорта на основе переменных окружения.
@@ -424,13 +590,14 @@ def create_transport(prefix: str) -> Transport:
         Экземпляр Transport
     """
     transport_type = os.getenv(f"{prefix}_TRANSPORT", "litellm").lower()
+    default_max_tokens = "32768" if prefix == "JUDGE_MODEL" else "8192"
     
     config = TransportConfig(
         model=os.getenv(f"{prefix}_NAME", ""),
         api_key=os.getenv(f"{prefix}_API_KEY", ""),
         base_url=os.getenv(f"{prefix}_BASE_URL"),
         temperature=float(os.getenv(f"{prefix}_TEMPERATURE", "1.0")),
-        max_tokens=int(os.getenv(f"{prefix}_MAX_TOKENS", "8192")),
+        max_tokens=int(os.getenv(f"{prefix}_MAX_TOKENS", default_max_tokens)),
         max_retries=int(os.getenv("MAX_RETRIES", "3")),
         retry_delay=float(os.getenv("RETRY_DELAY", "1.0"))
     )
@@ -440,14 +607,5 @@ def create_transport(prefix: str) -> Transport:
     if extra_body_str:
         config.extra_body = json.loads(extra_body_str)
     
-    if transport_type == "litellm":
-        logger.info(f"Создание LiteLLM транспорта для {prefix}")
-        return LiteLLMTransport(config)
-    elif transport_type == "google_genai":
-        logger.info(f"Создание GoogleGenAI транспорта для {prefix}")
-        return GoogleGenAITransport(config)
-    elif transport_type == "google_genai_batch":
-        logger.info(f"Создание GoogleGenAI Batch транспорта для {prefix}")
-        return GoogleGenAIBatchTransport(config)
-    else:
-        raise ValueError(f"Неизвестный тип транспорта: {transport_type}")
+    logger.info(f"Создание транспорта {transport_type} для {prefix}")
+    return create_transport_from_config(config, transport_type)

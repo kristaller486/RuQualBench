@@ -1,0 +1,11 @@
+[providers.openrouter]
+transport = "litellm"
+litellm_prefix = "openrouter/"
+api_key_env = "OPENROUTER_API_KEY"
+base_url = "https://openrouter.ai/api/v1"
+
+[providers.litellm_proxy]
+transport = "litellm"
+litellm_prefix = "litellm_proxy/"
+api_key_env = "LITELLM_PROXY_API_KEY"
+base_url = "https://litellm.local/v1"

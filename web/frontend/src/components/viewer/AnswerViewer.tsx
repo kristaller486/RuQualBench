@@ -1,10 +1,13 @@
-import { useState, useMemo, useRef, useCallback, Fragment } from "react";
+import { useState, useMemo, useRef, useCallback, useEffect, Fragment } from "react";
 import type { DialogResult, Mistake } from "@/types";
 import { cn, LEVEL_COLORS, LEVEL_BG_COLORS, ERROR_TYPE_LABELS } from "@/lib/utils";
 
 interface Props {
   result: DialogResult;
+  selectedErrorTypes?: string[];
 }
+
+const EMPTY_ERROR_TYPES: string[] = [];
 
 function parseSplittedAnswer(splitted: string): Map<number, string> {
   const sentences = new Map<number, string>();
@@ -39,10 +42,37 @@ function TextWithBreaks({ text }: { text: string }) {
   );
 }
 
-export function AnswerViewer({ result }: Props) {
+export function AnswerViewer({ result, selectedErrorTypes = EMPTY_ERROR_TYPES }: Props) {
   const [hoveredMistake, setHoveredMistake] = useState<Mistake | null>(null);
   const [selectedMistake, setSelectedMistake] = useState<Mistake | null>(null);
   const answerRef = useRef<HTMLDivElement>(null);
+
+  const selectedErrorTypeSet = useMemo(
+    () => new Set(selectedErrorTypes),
+    [selectedErrorTypes]
+  );
+
+  const visibleMistakes = useMemo(() => {
+    if (selectedErrorTypeSet.size === 0) return result.mistakes;
+    return result.mistakes.filter((mistake) => selectedErrorTypeSet.has(mistake.type));
+  }, [result.mistakes, selectedErrorTypeSet]);
+
+  const visibleMistakesCount = useMemo(
+    () =>
+      visibleMistakes.reduce(
+        (counts, mistake) => {
+          counts[String(mistake.level) as "1" | "2" | "3"] += 1;
+          return counts;
+        },
+        { "1": 0, "2": 0, "3": 0 }
+      ),
+    [visibleMistakes]
+  );
+
+  useEffect(() => {
+    setHoveredMistake(null);
+    setSelectedMistake(null);
+  }, [result, selectedErrorTypes]);
 
   const sentences = useMemo(
     () => parseSplittedAnswer(result.splitted_answer || ""),
@@ -51,14 +81,14 @@ export function AnswerViewer({ result }: Props) {
 
   const mistakesBySentence = useMemo(() => {
     const map = new Map<number, Mistake[]>();
-    for (const m of result.mistakes) {
+    for (const m of visibleMistakes) {
       for (const pos of m.position) {
         if (!map.has(pos)) map.set(pos, []);
         map.get(pos)!.push(m);
       }
     }
     return map;
-  }, [result.mistakes]);
+  }, [visibleMistakes]);
 
   const lastUserMessage = useMemo(() => {
     const dialog = result.dialog || [];
@@ -97,13 +127,13 @@ export function AnswerViewer({ result }: Props) {
           </div>
           <div className="absolute top-3 right-3 flex gap-2 text-xs">
             <span className="px-1.5 py-0.5 rounded bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-400 font-bold">
-              L3: {result.mistakes_count["3"]}
+              L3: {visibleMistakesCount["3"]}
             </span>
             <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-400 font-bold">
-              L2: {result.mistakes_count["2"]}
+              L2: {visibleMistakesCount["2"]}
             </span>
             <span className="px-1.5 py-0.5 rounded bg-yellow-100 text-yellow-700 dark:bg-yellow-500/20 dark:text-yellow-400 font-bold">
-              L1: {result.mistakes_count["1"]}
+              L1: {visibleMistakesCount["1"]}
             </span>
           </div>
         </div>
@@ -156,13 +186,15 @@ export function AnswerViewer({ result }: Props) {
 
       <div className="bg-card border border-border rounded-lg p-4 overflow-auto">
         <div className="text-xs font-bold uppercase text-muted-foreground mb-3">
-          Ошибки ({result.mistakes.length})
+          Ошибки ({visibleMistakes.length})
         </div>
-        {result.mistakes.length === 0 ? (
-          <div className="text-success font-bold text-center py-8">✓ Ошибок не найдено</div>
+        {visibleMistakes.length === 0 ? (
+          <div className="text-success font-bold text-center py-8">
+            {selectedErrorTypeSet.size > 0 ? "Ошибок выбранных типов не найдено" : "✓ Ошибок не найдено"}
+          </div>
         ) : (
           <div className="space-y-2">
-            {result.mistakes.map((m, i) => (
+            {visibleMistakes.map((m, i) => (
               <div
                 key={i}
                 className={cn(

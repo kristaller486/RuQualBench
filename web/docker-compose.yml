@@ -21,14 +21,18 @@ services:
     ports:
       - "8080:8080"
     volumes:
-      - ..:/repo
+      - ${REPO_MOUNT:-..}:/repo
     environment:
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:-changeme}
       - IP_WHITELIST=${IP_WHITELIST:-}
       - LOGS_V2_DIR=/repo/logs_v2
       - DATABASE_URL=postgresql+psycopg://${POSTGRES_USER:-ruqualbench}:${POSTGRES_PASSWORD:-ruqualbench}@postgres:5432/${POSTGRES_DB:-ruqualbench}
       - REPO_PATH=/repo
+      - SYNC_SOURCE=${SYNC_SOURCE:-local}
+      - GIT_REPO_URL=${GIT_REPO_URL:-https://github.com/kristaller486/RuQualBench.git}
+      - GIT_BRANCH=${GIT_BRANCH:-main}
     restart: unless-stopped
 
 volumes:
   postgres_data:
+  repo_data:

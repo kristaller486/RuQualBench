@@ -40,6 +40,7 @@ export function AdminPage() {
   const [authed, setAuthed] = useState(!!localStorage.getItem("admin_token"));
   const [models, setModels] = useState<LeaderboardEntry[]>([]);
   const [tagTypes, setTagTypes] = useState<TagType[]>([]);
+  const [syncStatus, setSyncStatus] = useState<Awaited<ReturnType<typeof api.getAdminStatus>>["sync"] | null>(null);
   const [syncOutput, setSyncOutput] = useState("");
   const [syncing, setSyncing] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -52,12 +53,14 @@ export function AdminPage() {
   const loadData = useCallback(async () => {
     try {
       setLoading(true);
-      const [m, t] = await Promise.all([
+      const [m, t, status] = await Promise.all([
         api.getLeaderboardAll(),
         api.getTagTypes(),
+        api.getAdminStatus(),
       ]);
       setModels(m);
       setTagTypes(t);
+      setSyncStatus(status.sync);
       setError(null);
     } catch (e: any) {
       setError(e.message);
@@ -98,6 +101,9 @@ export function AdminPage() {
       setSyncing(false);
     }
   };
+
+  const syncSourceLabel = syncStatus?.source === "github" ? "GitHub" : "локальная папка";
+  const syncButtonLabel = syncStatus?.source === "github" ? "Синхронизировать GitHub" : "Перечитать логи";
 
   const handleSaveTags = async (modelId: string) => {
     try {
@@ -170,7 +176,13 @@ export function AdminPage() {
       {/* Синхронизация */}
       <div className="bg-card border border-border rounded-lg p-4 space-y-3">
         <div className="flex items-center justify-between">
-          <h2 className="font-medium">Синхронизация с GitHub</h2>
+          <div>
+            <h2 className="font-medium">Синхронизация</h2>
+            <div className="text-xs text-muted-foreground">
+              Источник: {syncSourceLabel}
+              {syncStatus?.source === "github" && ` · ${syncStatus.repo_url} · ${syncStatus.branch}`}
+            </div>
+          </div>
           <button
             onClick={handleSync}
             disabled={syncing}
@@ -182,7 +194,7 @@ export function AdminPage() {
             )}
           >
             <RefreshCw className={cn("w-4 h-4", syncing && "animate-spin")} />
-            {syncing ? "Синхронизация..." : "git pull"}
+            {syncing ? "Синхронизация..." : syncButtonLabel}
           </button>
         </div>
         {syncOutput && (

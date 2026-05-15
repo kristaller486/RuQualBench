@@ -6,6 +6,7 @@ dist/
 wheels/
 *.egg-info
 .env
+providers.toml
 index.html
 logs/**.html
 trash/**

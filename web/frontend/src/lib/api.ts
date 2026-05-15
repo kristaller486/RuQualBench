@@ -79,7 +79,15 @@ export const api = {
 
   getAdminStatus: () =>
     fetchJSON<{
-      sync: { last_sync: string | null; last_output: string; is_syncing: boolean };
+      sync: {
+        last_sync: string | null;
+        last_output: string;
+        is_syncing: boolean;
+        source: "local" | "github";
+        repo_path: string;
+        repo_url: string;
+        branch: string;
+      };
       total_models: number;
       leaderboard_entries: number;
     }>("/api/admin/status", {

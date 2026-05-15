@@ -17,6 +17,54 @@ from benchmark.transport import (
 
 logger = logging.getLogger(__name__)
 
+USAGE_STAT_KEYS = (
+    "requests",
+    "usage_reported_requests",
+    "prompt_tokens",
+    "completion_tokens",
+    "total_tokens",
+    "cost_usd",
+    "cost_calculated_requests",
+)
+
+
+def aggregate_usage_stats(usages: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Суммирует статистику расхода транспорта по нескольким прогонам."""
+    if not usages:
+        return None
+
+    aggregated: Dict[str, Any] = {key: 0 for key in USAGE_STAT_KEYS}
+    for usage in usages:
+        for key in USAGE_STAT_KEYS:
+            aggregated[key] += usage.get(key, 0) or 0
+
+    aggregated["cost_usd"] = round(float(aggregated["cost_usd"]), 8)
+    return aggregated
+
+
+def format_judge_usage_stats(usage: Dict[str, Any]) -> str:
+    """Форматирует статистику расхода судьи для логов."""
+    requests = int(usage.get("requests", 0) or 0)
+    usage_reported_requests = int(usage.get("usage_reported_requests", 0) or 0)
+    cost_calculated_requests = int(usage.get("cost_calculated_requests", 0) or 0)
+
+    token_text = (
+        f"токены: prompt={usage.get('prompt_tokens', 0)}, "
+        f"completion={usage.get('completion_tokens', 0)}, "
+        f"total={usage.get('total_tokens', 0)}"
+    )
+    if usage_reported_requests < requests:
+        token_text += f" (usage получен для {usage_reported_requests}/{requests} запросов)"
+
+    if cost_calculated_requests > 0:
+        cost_text = f"стоимость=${float(usage.get('cost_usd', 0.0) or 0.0):.6f}"
+        if cost_calculated_requests < requests:
+            cost_text += f" (рассчитана для {cost_calculated_requests}/{requests} запросов)"
+    else:
+        cost_text = "стоимость недоступна"
+
+    return f"запросов={requests}, {token_text}, {cost_text}"
+
 
 class BenchmarkBase(ABC):
     def __init__(
@@ -26,26 +74,26 @@ class BenchmarkBase(ABC):
         judge_model_name: Optional[str] = None,
         extra_body: Optional[dict] = None,
         verbose_name: Optional[str] = None,
+        test_transport: Optional[Transport] = None,
+        test_transport_type: Optional[str] = None,
+        test_provider: Optional[str] = None,
+        providers_file: Optional[str] = None,
     ):
         self.dataset_name = dataset_name
         self.model_name = model_name or os.getenv("TEST_MODEL_NAME")
         self.judge_model_name = judge_model_name or os.getenv("JUDGE_MODEL_NAME")
         self.extra_body = extra_body
         self.verbose_name = verbose_name
+        self.test_provider = test_provider
+        self.providers_file = providers_file
+        self.test_transport_type = test_transport_type or os.getenv("TEST_MODEL_TRANSPORT", "litellm")
+        self.judge_transport_type = os.getenv("JUDGE_MODEL_TRANSPORT", "litellm")
         
-        # Настройки из env (для обратной совместимости и логирования)
-        self.test_api_base = os.getenv("TEST_MODEL_BASE_URL")
-        self.test_api_key = os.getenv("TEST_MODEL_API_KEY")
         self.test_max_workers = int(os.getenv("TEST_MODEL_MAX_WORKERS", "10"))
         self.test_temperature = float(os.getenv("TEST_MODEL_TEMPERATURE", "1.0"))
         self.test_max_tokens = int(os.getenv("TEST_MODEL_MAX_TOKENS", "8192"))
         
-        self.judge_api_base = os.getenv("JUDGE_MODEL_BASE_URL")
-        self.judge_api_key = os.getenv("JUDGE_MODEL_API_KEY")
         self.judge_max_workers = int(os.getenv("JUDGE_MODEL_MAX_WORKERS", "10"))
-        
-        judge_extra_body_str = os.getenv("JUDGE_MODEL_EXTRA_BODY")
-        self.judge_extra_body = json.loads(judge_extra_body_str) if judge_extra_body_str else None
         
         self.max_retries = int(os.getenv("MAX_RETRIES", "3"))
         self.retry_delay = float(os.getenv("RETRY_DELAY", "1.0"))
@@ -53,8 +101,13 @@ class BenchmarkBase(ABC):
         self.logs_dir = Path("logs")  # Может быть переопределено в наследниках
         
         # Создаем транспорты
-        self.test_transport = create_transport("TEST_MODEL")
+        self.test_transport = test_transport or create_transport("TEST_MODEL")
         self.judge_transport = create_transport("JUDGE_MODEL")
+        self.test_api_base = self.test_transport.config.base_url
+        self.test_api_key = self.test_transport.config.api_key
+        self.judge_api_base = self.judge_transport.config.base_url
+        self.judge_api_key = self.judge_transport.config.api_key
+        self.judge_extra_body = self.judge_transport.config.extra_body
         
         # Переопределяем model_name из транспорта если не задан явно
         if not model_name:
@@ -173,6 +226,23 @@ class BenchmarkBase(ABC):
         """Вычисляет статистику по результатам (реализуется в наследниках)"""
         pass
 
+    def get_judge_usage_transport(self) -> Optional[Transport]:
+        """Возвращает транспорт судьи, который реально выполняет оценку."""
+        return None
+
+    def reset_judge_usage_stats(self) -> None:
+        """Сбрасывает статистику расхода судьи перед этапом оценки."""
+        transport = self.get_judge_usage_transport()
+        if transport is not None:
+            transport.reset_usage_stats()
+
+    def get_judge_usage_stats(self) -> Optional[Dict[str, Any]]:
+        """Возвращает статистику расхода судьи после этапа оценки."""
+        transport = self.get_judge_usage_transport()
+        if transport is None:
+            return None
+        return transport.get_usage_stats()
+
     async def run_single_benchmark(
         self,
         run_number: Optional[int] = None,
@@ -182,8 +252,8 @@ class BenchmarkBase(ABC):
         run_prefix = f"Прогон {run_number}: " if run_number is not None else ""
         
         # Логируем информацию о транспортах
-        test_transport_type = os.getenv("TEST_MODEL_TRANSPORT", "litellm")
-        judge_transport_type = os.getenv("JUDGE_MODEL_TRANSPORT", "litellm")
+        test_transport_type = self.test_transport_type
+        judge_transport_type = self.judge_transport_type
         
         logger.info(f"{run_prefix}Тестируемая модель: {self.model_name} (transport={test_transport_type}, max_workers={self.test_max_workers}, temperature={self.test_temperature})")
         if self.extra_body:
@@ -216,6 +286,7 @@ class BenchmarkBase(ABC):
         
         # Этап 2: Оценка
         logger.info(f"{run_prefix}Этап 2: Оценка ответов судьей")
+        self.reset_judge_usage_stats()
         
         # Для судьи пока используем старый подход с semaphore
         # TODO: В будущем можно добавить batch для судьи
@@ -232,6 +303,10 @@ class BenchmarkBase(ABC):
         results.sort(key=lambda x: x["dialog_id"])
         
         summary = self.calculate_summary(results, len(dataset))
+        judge_usage_stats = self.get_judge_usage_stats()
+        if judge_usage_stats is not None:
+            summary["judge_usage"] = judge_usage_stats
+            logger.info(f"{run_prefix}Расходы судьи за оценку: {format_judge_usage_stats(judge_usage_stats)}")
         
         config = {
             "dataset": self.dataset_name,
@@ -242,6 +317,10 @@ class BenchmarkBase(ABC):
             "test_transport": test_transport_type,
             "judge_transport": judge_transport_type
         }
+        if self.test_provider:
+            config["test_provider"] = self.test_provider
+        if self.providers_file:
+            config["providers_file"] = self.providers_file
         
         return results, summary, config
 
@@ -380,4 +459,9 @@ class BenchmarkBase(ABC):
         
         avg_tokens = statistics.mean([s['total_tokens'] for s in all_summaries])
         logger.info(f"\nСреднее количество токенов: {avg_tokens:.0f}")
+        judge_usage_stats = aggregate_usage_stats([
+            s["judge_usage"] for s in all_summaries if s.get("judge_usage") is not None
+        ])
+        if judge_usage_stats is not None:
+            logger.info(f"Расходы судьи за все оценки: {format_judge_usage_stats(judge_usage_stats)}")
         logger.info("="*70)

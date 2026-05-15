@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 from ipaddress import ip_address, ip_network
-from typing import List, Union
+from typing import List, Literal, Union
 from dataclasses import dataclass, field
 
 
@@ -17,6 +17,12 @@ class Settings:
     database_url: str = "postgresql+psycopg://ruqualbench:ruqualbench@localhost:5432/ruqualbench"
     # Путь к корню git-репозитория (для git pull)
     repo_path: Path = Path(".")
+    # Источник синхронизации: local только перечитывает файлы, github обновляет управляемый репозиторий
+    sync_source: Literal["local", "github"] = "local"
+    # GitHub-репозиторий для управляемого режима
+    git_repo_url: str = "https://github.com/kristaller486/RuQualBench.git"
+    # Ветка для управляемого режима
+    git_branch: str = "main"
     # Порт
     port: int = 8080
 
@@ -52,6 +58,11 @@ def load_settings() -> Settings:
         "postgresql+psycopg://ruqualbench:ruqualbench@localhost:5432/ruqualbench",
     )
     repo_path = os.getenv("REPO_PATH", ".")
+    sync_source = os.getenv("SYNC_SOURCE", "local").strip().lower()
+    if sync_source not in {"local", "github"}:
+        raise ValueError("SYNC_SOURCE должен быть 'local' или 'github'")
+    git_repo_url = os.getenv("GIT_REPO_URL", "https://github.com/kristaller486/RuQualBench.git")
+    git_branch = os.getenv("GIT_BRANCH", "main")
     port = int(os.getenv("PORT", "8080"))
 
     return Settings(
@@ -60,5 +71,8 @@ def load_settings() -> Settings:
         logs_v2_dir=Path(logs_dir),
         database_url=database_url,
         repo_path=Path(repo_path),
+        sync_source=sync_source,  # type: ignore[arg-type]
+        git_repo_url=git_repo_url,
+        git_branch=git_branch,
         port=port,
     )

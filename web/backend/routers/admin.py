@@ -78,7 +78,7 @@ async def sync_from_github(request: Request):
     log_store = request.app.state.log_store
     db = request.app.state.db
 
-    output = await sync_service.pull()
+    output = await sync_service.sync()
     log_store.reload()
 
     # Обновляем записи моделей в БД

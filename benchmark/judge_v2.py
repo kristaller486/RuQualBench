@@ -1,5 +1,6 @@
 import asyncio
 import copy
+import json
 import logging
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
@@ -11,9 +12,61 @@ from benchmark.utils import extract_json_from_response, split_into_numbered_sent
 
 logger = logging.getLogger(__name__)
 
+JUDGE_RESPONSE_LOG_LIMIT = 12000
+
 
 def build_empty_mistakes_count() -> Dict[str, int]:
     return {"1": 0, "2": 0, "3": 0}
+
+
+def format_judge_response_for_warning(
+    raw_response_content: Optional[str],
+    parsed_response: Optional[Any],
+    response_metadata: Optional[Dict[str, Any]],
+) -> str:
+    stop_reason = None
+    if response_metadata:
+        stop_reason = response_metadata.get("finish_reason") or response_metadata.get("stop_reason")
+
+    parts = [
+        "",
+        "=" * 70,
+        "ОТВЕТ СУДЬИ, КОТОРЫЙ НЕ УДАЛОСЬ ОБРАБОТАТЬ",
+        "=" * 70,
+        f"Причина остановки: {stop_reason or '<не указана в метаданных ответа>'}",
+    ]
+
+    if raw_response_content is None:
+        parts.append("Raw ответ не получен: ошибка произошла до ответа judge-модели.")
+    else:
+        raw_response_text = raw_response_content.strip() or "<пустой ответ>"
+        if len(raw_response_text) > JUDGE_RESPONSE_LOG_LIMIT:
+            raw_response_text = (
+                f"{raw_response_text[:JUDGE_RESPONSE_LOG_LIMIT]}\n"
+                f"... [обрезано, всего символов: {len(raw_response_content)}]"
+            )
+        parts.extend([
+            "Raw ответ:",
+            raw_response_text,
+        ])
+
+    if parsed_response is not None:
+        try:
+            parsed_response_text = json.dumps(parsed_response, ensure_ascii=False, indent=2)
+        except TypeError:
+            parsed_response_text = str(parsed_response)
+        if len(parsed_response_text) > JUDGE_RESPONSE_LOG_LIMIT:
+            parsed_response_text = (
+                f"{parsed_response_text[:JUDGE_RESPONSE_LOG_LIMIT]}\n"
+                f"... [обрезано, всего символов: {len(parsed_response_text)}]"
+            )
+        parts.extend([
+            "Распарсенный JSON:",
+            parsed_response_text,
+        ])
+
+    parts.append("=" * 70)
+    return "\n".join(parts)
 
 
 @dataclass
@@ -83,9 +136,11 @@ class V2Judge:
 
         last_error: Optional[Exception] = None
         for attempt in range(self.max_retries):
+            raw_response_content: Optional[str] = None
+            response_metadata: Dict[str, Any] = {}
             result_list: Optional[Any] = None
             try:
-                raw_response_content = await self.transport.generate(messages)
+                raw_response_content, response_metadata = await self.transport.generate_with_metadata(messages)
                 result_list = extract_json_from_response(raw_response_content)
                 if not isinstance(result_list, list):
                     if isinstance(result_list, dict) and "items" in result_list:
@@ -122,6 +177,11 @@ class V2Judge:
                 if result_list is not None:
                     error_message += f"\nТип ответа: {type(result_list)}"
                     error_message += f"\nСодержимое (первые 500 симв.): {str(result_list)[:500]}"
+                error_message += format_judge_response_for_warning(
+                    raw_response_content,
+                    result_list,
+                    response_metadata,
+                )
                 logger.warning(error_message)
                 if attempt < self.max_retries - 1:
                     await asyncio.sleep(self.retry_delay * (attempt + 1))

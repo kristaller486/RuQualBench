@@ -1,5 +1,5 @@
 import { useState, useMemo, useRef, useCallback } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { toPng } from "html-to-image";
 import { ArrowUpDown, ArrowUp, ArrowDown, Search, Camera, X, Download, Sparkles } from "lucide-react";
 import type { LeaderboardEntry } from "@/types";
@@ -39,7 +39,6 @@ function ProgressBar({ value, max }: { value: number; max: number }) {
 }
 
 export function LeaderboardTable({ data }: Props) {
-  const navigate = useNavigate();
   const [search, setSearch] = useState("");
   const [sortKey, setSortKey] = useState<SortKey>("weighted_per_avg");
   const [sortDir, setSortDir] = useState<SortDir>("asc");
@@ -309,12 +308,12 @@ export function LeaderboardTable({ data }: Props) {
                     </td>
                     <td className="px-3 py-2.5">
                       <ModelTooltip entry={entry}>
-                        <button
-                          onClick={() => navigate(`/results/${entry.model_id}`)}
+                        <Link
+                          to={`/results/${entry.model_id}`}
                           className="text-left font-medium text-primary hover:underline cursor-pointer"
                         >
                           {entry.display_name}
-                        </button>
+                        </Link>
                       </ModelTooltip>
                     </td>
                     <td className="px-3 py-2.5">

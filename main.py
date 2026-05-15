@@ -4,13 +4,14 @@ import json
 import logging
 import os
 import re
+from datetime import datetime
 from pathlib import Path
 
 import litellm
 from dotenv import load_dotenv
 
 from benchmark.v1 import BenchmarkV1
-from benchmark.v2 import BenchmarkV2
+from benchmark.v2 import BenchmarkV2, BenchmarkV2Reevaluator
 
 # Настройка окружения
 litellm.ssl_verify = False
@@ -89,6 +90,205 @@ def find_existing_runs(timestamp: str, logs_dir: Path, dataset: str | None = Non
     
     return max_run, config, results
 
+
+def parse_reevaluation_log_files(files_arg: str, logs_dir: Path) -> list[Path]:
+    """Разбирает список файлов для переоценки и ищет короткие имена в logs_v2."""
+    raw_paths = [part.strip() for part in files_arg.split(",") if part.strip()]
+    if not raw_paths:
+        raise ValueError("Для переоценки нужно указать хотя бы один JSON-файл")
+
+    resolved_files = []
+    for raw_path in raw_paths:
+        requested_path = Path(raw_path)
+        candidates = [requested_path]
+        if not requested_path.is_absolute():
+            candidates.append(logs_dir / requested_path)
+
+        for candidate in candidates:
+            if candidate.exists() and candidate.is_file():
+                resolved_files.append(candidate)
+                break
+        else:
+            raise FileNotFoundError(f"Файл для переоценки не найден: {raw_path}")
+
+    return resolved_files
+
+
+def find_max_run_number_for_timestamp(timestamp: str, logs_dir: Path) -> int:
+    """Находит максимальный номер run для продолжения переоценки без привязки к датасету."""
+    existing_files = list(logs_dir.glob(f"benchmark_{timestamp}_run_*.json"))
+    if not existing_files:
+        raise ValueError(f"Не найдено логов с timestamp {timestamp}")
+
+    run_numbers = []
+    for file in existing_files:
+        match = re.match(rf"benchmark_{re.escape(timestamp)}_run_(\d+)_.+\.json$", file.name)
+        if match:
+            run_numbers.append(int(match.group(1)))
+
+    if not run_numbers:
+        raise ValueError(f"Не удалось извлечь номера run для timestamp {timestamp}")
+
+    return max(run_numbers)
+
+
+def load_benchmark_log_file(log_file: Path) -> dict:
+    """Загружает JSON-лог бенчмарка и проверяет минимальную структуру."""
+    with open(log_file, 'r', encoding='utf-8') as f:
+        data = json.load(f)
+
+    if not isinstance(data, dict):
+        raise ValueError(f"Файл {log_file.as_posix()} должен содержать JSON-объект")
+    results = data.get("results")
+    if not isinstance(results, list):
+        raise ValueError(f"Файл {log_file.as_posix()} не содержит список results")
+    if any(not isinstance(result, dict) for result in results):
+        raise ValueError(f"Файл {log_file.as_posix()} содержит некорректные элементы results")
+
+    return data
+
+
+def get_reevaluation_dataset_log_name(log_data: dict, log_file: Path) -> str:
+    """Определяет имя датасета для имени нового файла переоценки."""
+    config = log_data.get("config", {})
+    dataset = config.get("dataset")
+    if dataset:
+        return get_dataset_log_name(dataset)
+
+    match = re.match(r"benchmark_.+_run_\d+_(.+)\.json$", log_file.name)
+    if match:
+        return match.group(1)
+    return log_file.stem
+
+
+def build_reevaluation_config(
+    source_config: dict,
+    source_log_file: Path,
+    dataset_log_name: str,
+    reevaluator: BenchmarkV2Reevaluator,
+    base_timestamp: str,
+    run_number: int,
+    total_runs: int,
+    verbose_name: str | None = None,
+) -> dict:
+    """Формирует config нового лога переоценки, сохраняя метаданные исходного прогона."""
+    config = dict(source_config)
+    config.update({
+        "dataset": source_config.get("dataset", dataset_log_name),
+        "judge_model": reevaluator.judge_model_name,
+        "judge_max_workers": reevaluator.judge_max_workers,
+        "judge_transport": reevaluator.judge_transport_type,
+        "timestamp": base_timestamp,
+        "run_number": run_number,
+        "total_runs": total_runs,
+        "no_regenerate": True,
+        "reevaluation": True,
+        "reevaluation_source": {
+            "file": source_log_file.as_posix(),
+            "timestamp": source_config.get("timestamp"),
+            "run_number": source_config.get("run_number"),
+            "total_runs": source_config.get("total_runs"),
+            "judge_model": source_config.get("judge_model"),
+        },
+    })
+
+    if reevaluator.judge_extra_body:
+        config["judge_extra_body"] = reevaluator.judge_extra_body
+    else:
+        config.pop("judge_extra_body", None)
+
+    if verbose_name:
+        config["verbose_name"] = verbose_name
+
+    return config
+
+
+async def run_v2_reevaluation(
+    log_files: list[Path],
+    continue_timestamp: str | None,
+    num_runs: int,
+    judge_model_name: str | None,
+    verbose_name: str | None,
+    debug_logs: int,
+) -> list[Path]:
+    """Повторно оценивает готовые v2-логи и сохраняет новые benchmark-файлы."""
+    if num_runs < 1:
+        raise ValueError("--num-runs должен быть не меньше 1")
+
+    logs_dir = Path("logs_v2")
+    logs_dir.mkdir(exist_ok=True)
+    source_logs = [(log_file, load_benchmark_log_file(log_file)) for log_file in log_files]
+
+    if continue_timestamp:
+        base_timestamp = continue_timestamp
+        start_run_number = find_max_run_number_for_timestamp(base_timestamp, logs_dir)
+    else:
+        base_timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        start_run_number = 0
+
+    total_new_runs = len(source_logs) * num_runs
+    total_runs = start_run_number + total_new_runs
+    current_run_number = start_run_number
+    output_files = []
+
+    reevaluator = BenchmarkV2Reevaluator(
+        judge_model_name=judge_model_name,
+        debug_logs=debug_logs,
+    )
+
+    logger.info("="*70)
+    if continue_timestamp:
+        logger.info(f"ПРОДОЛЖЕНИЕ ПЕРЕОЦЕНКИ V2 (добавление {total_new_runs} прогонов)")
+    else:
+        logger.info(f"ПЕРЕОЦЕНКА V2 (новых прогонов: {total_new_runs})")
+    logger.info(f"Timestamp: {base_timestamp}")
+    logger.info(f"Файлов-источников: {len(source_logs)}, повторов на файл: {num_runs}")
+    logger.info("="*70)
+
+    for _ in range(num_runs):
+        for source_log_file, source_log_data in source_logs:
+            current_run_number += 1
+            source_config = source_log_data.get("config", {})
+            source_results = source_log_data["results"]
+            dataset_log_name = get_reevaluation_dataset_log_name(source_log_data, source_log_file)
+            log_filename = logs_dir / f"benchmark_{base_timestamp}_run_{current_run_number}_{dataset_log_name}.json"
+
+            if log_filename.exists():
+                raise FileExistsError(f"Файл {log_filename.as_posix()} уже существует, переоценка не будет его перезаписывать")
+
+            logger.info("")
+            logger.info(f"{'='*70}")
+            logger.info(f"ПЕРЕОЦЕНКА RUN {current_run_number}/{total_runs}: {source_log_file.as_posix()}")
+            logger.info(f"{'='*70}")
+
+            results, summary = await reevaluator.reevaluate_results(
+                source_results,
+                run_number=current_run_number,
+            )
+            log_data = {
+                "config": build_reevaluation_config(
+                    source_config,
+                    source_log_file,
+                    dataset_log_name,
+                    reevaluator,
+                    base_timestamp,
+                    current_run_number,
+                    total_runs,
+                    verbose_name,
+                ),
+                "results": results,
+                "summary": summary,
+            }
+
+            with open(log_filename, 'w', encoding='utf-8') as f:
+                json.dump(log_data, f, ensure_ascii=False, indent=2)
+
+            output_files.append(log_filename)
+            logger.info(f"Переоценка run {current_run_number}: Обработано {summary['successful_dialogs']}/{summary['total_dialogs']} диалогов")
+            logger.info(f"Переоценка run {current_run_number}: Результаты сохранены в {log_filename.as_posix()}")
+
+    return output_files
+
 def main():
     parser = argparse.ArgumentParser(description="RuQualBench - бенчмарк качества русского языка")
     subparsers = parser.add_subparsers(dest="command", help="Версия бенчмарка")
@@ -104,7 +304,7 @@ def main():
         p.add_argument(
             "--model",
             type=str,
-            help="Переопределить тестируемую модель из .env"
+            help="Имя тестируемой модели (для v2 обязательно вместе с --test-provider)"
         )
         p.add_argument(
             "--judge-model",
@@ -173,6 +373,21 @@ def main():
         choices=[0, 1, 2],
         help="Уровень отладки логов: 0 - стандартный, 1 - добавить сырой ответ судьи, 2 - добавить сырой ответ и промпт"
     )
+    parser_v2.add_argument(
+        "--test-provider",
+        type=str,
+        help="Провайдер тестируемой модели из providers.toml/providers.default.toml"
+    )
+    parser_v2.add_argument(
+        "--providers-file",
+        type=Path,
+        help="Явный путь к TOML-файлу провайдеров вместо автоматического выбора"
+    )
+    parser_v2.add_argument(
+        "reevaluate_files",
+        nargs="?",
+        help="Один JSON-лог v2 или список JSON-логов через запятую для повторной оценки без генерации"
+    )
 
     # Если аргументы не переданы или первый аргумент не v1/v2, считаем что это v1
     import sys
@@ -189,7 +404,23 @@ def main():
         extra_body = json.loads(args.extra_body)
     
     if args.command == "v2":
-        if args.continue_timestamp:
+        if args.reevaluate_files:
+            try:
+                reevaluation_log_files = parse_reevaluation_log_files(
+                    args.reevaluate_files,
+                    Path("logs_v2"),
+                )
+                asyncio.run(run_v2_reevaluation(
+                    log_files=reevaluation_log_files,
+                    continue_timestamp=args.continue_timestamp,
+                    num_runs=args.num_runs,
+                    judge_model_name=args.judge_model,
+                    verbose_name=args.verbose_name,
+                    debug_logs=args.debug_logs,
+                ))
+            except (FileNotFoundError, FileExistsError, ValueError, json.JSONDecodeError) as e:
+                parser.error(str(e))
+        elif args.continue_timestamp:
             max_run, existing_config, existing_results = find_existing_runs(
                 args.continue_timestamp,
                 Path("logs_v2")
@@ -205,7 +436,14 @@ def main():
                 logger.warning("Будет использован датасет из исходной серии")
 
             verbose_name = args.verbose_name or existing_config.get("verbose_name")
+            model_name = args.model or existing_config.get("model")
+            test_provider = args.test_provider or existing_config.get("test_provider")
             existing_no_regenerate = existing_config.get("no_regenerate", False)
+
+            if not model_name:
+                parser.error("Для v2 нужно указать --model")
+            if not test_provider:
+                parser.error("Для v2 нужно указать --test-provider (в старом логе провайдер не сохранен)")
 
             if args.no_regenerate and not existing_no_regenerate:
                 logger.warning("ВНИМАНИЕ: --no-regenerate указан, но исходная серия запускалась без этого флага")
@@ -230,22 +468,34 @@ def main():
                     for r in existing_results
                 ]
 
-            benchmark = BenchmarkV2(
-                dataset_path=dataset_path,
-                model_name=args.model,
-                judge_model_name=args.judge_model,
-                extra_body=extra_body,
-                verbose_name=verbose_name,
-                debug_logs=args.debug_logs
-            )
+            try:
+                benchmark = BenchmarkV2(
+                    dataset_path=dataset_path,
+                    model_name=model_name,
+                    judge_model_name=args.judge_model,
+                    extra_body=extra_body,
+                    verbose_name=verbose_name,
+                    debug_logs=args.debug_logs,
+                    test_provider=test_provider,
+                    providers_file=args.providers_file,
+                )
+            except (FileNotFoundError, ValueError) as e:
+                parser.error(str(e))
 
             previous_model = existing_config.get("model")
+            previous_test_provider = existing_config.get("test_provider")
             previous_judge_model = existing_config.get("judge_model")
             if previous_model and benchmark.model_name != previous_model:
                 logger.warning(
                     "Тестируемая модель отличается от исходной серии: было %s, сейчас %s",
                     previous_model,
                     benchmark.model_name,
+                )
+            if previous_test_provider and benchmark.test_provider != previous_test_provider:
+                logger.warning(
+                    "Провайдер тестируемой модели отличается от исходной серии: было %s, сейчас %s",
+                    previous_test_provider,
+                    benchmark.test_provider,
                 )
             if previous_judge_model and benchmark.judge_model_name != previous_judge_model:
                 logger.warning(
@@ -262,14 +512,24 @@ def main():
                 existing_answer_results=answer_results
             ))
         else:
-            benchmark = BenchmarkV2(
-                dataset_path=args.dataset_path,
-                model_name=args.model,
-                judge_model_name=args.judge_model,
-                extra_body=extra_body,
-                verbose_name=args.verbose_name,
-                debug_logs=args.debug_logs
-            )
+            if not args.model:
+                parser.error("Для v2 нужно указать --model")
+            if not args.test_provider:
+                parser.error("Для v2 нужно указать --test-provider")
+
+            try:
+                benchmark = BenchmarkV2(
+                    dataset_path=args.dataset_path,
+                    model_name=args.model,
+                    judge_model_name=args.judge_model,
+                    extra_body=extra_body,
+                    verbose_name=args.verbose_name,
+                    debug_logs=args.debug_logs,
+                    test_provider=args.test_provider,
+                    providers_file=args.providers_file,
+                )
+            except (FileNotFoundError, ValueError) as e:
+                parser.error(str(e))
             asyncio.run(benchmark.run_multiple_benchmarks(
                 args.num_runs,
                 no_regenerate=args.no_regenerate

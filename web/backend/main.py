@@ -41,7 +41,13 @@ async def lifespan(app: FastAPI):
         await db.ensure_model(mid, name)
 
     # Сервис синхронизации
-    app.state.sync_service = SyncService(settings.repo_path)
+    app.state.sync_service = SyncService(
+        repo_path=settings.repo_path,
+        source=settings.sync_source,
+        repo_url=settings.git_repo_url,
+        branch=settings.git_branch,
+        logs_dir=settings.logs_v2_dir,
+    )
 
     yield
 

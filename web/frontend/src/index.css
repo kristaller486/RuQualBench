@@ -71,3 +71,12 @@ body {
 .dark ::-webkit-scrollbar-thumb {
   background: #334155;
 }
+
+.scrollbar-hidden {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.scrollbar-hidden::-webkit-scrollbar {
+  display: none;
+}
