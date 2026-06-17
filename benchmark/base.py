@@ -369,20 +369,15 @@ class BenchmarkBase(ABC):
                 logger.info("ГЕНЕРАЦИЯ ОТВЕТОВ (один раз для всех прогонов)")
                 logger.info("="*70)
                 
-                # Запускаем генерацию без оценки (фиктивный прогон для получения ответов)
-                # Но проще запустить полный прогон и взять ответы
-                results, _, _ = await self.run_single_benchmark(run_number=None)
-                
-                shared_answer_results = [
-                    {
-                        "dialog_id": r["dialog_id"],
-                        "dialog": r["dialog"],
-                        "answer": r["answer"],
-                        "tokens": r["tokens"],
-                        "error": r["error"]
-                    }
-                    for r in results
-                ]
+                dataset = load_dataset(self.dataset_name)
+                logger.info(f"Тестируемая модель: {self.model_name} (transport={self.test_transport_type}, max_workers={self.test_max_workers}, temperature={self.test_temperature})")
+                if self.extra_body:
+                    logger.info(f"Test extra body: {self.extra_body}")
+                logger.info(f"Датасет: {self.dataset_name}")
+                if self.test_transport.is_batch_native:
+                    logger.info("Используется нативный Batch API")
+
+                shared_answer_results = await self.generate_answers_batch(dataset)
                 logger.info(f"Сгенерировано {len(shared_answer_results)} ответов")
 
         for run_num in range(start_num, end_num + 1):
