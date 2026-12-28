@@ -1,21 +1,45 @@
-import { useEffect, useState, useCallback, useMemo } from "react";
-import { useParams, Link, useSearchParams } from "react-router-dom";
-import { ArrowLeft } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Monitor, Moon, Search, Sun } from "lucide-react";
 import { api } from "@/lib/api";
-import type { ModelResults, RunResults, DialogResult } from "@/types";
-import { cn, ERROR_TYPE_COLORS, ERROR_TYPE_LABELS } from "@/lib/utils";
-import { Dashboard } from "@/components/viewer/Dashboard";
+import { useTheme } from "@/lib/useTheme";
+import { cn } from "@/lib/utils";
+import type {
+  CombinedResults,
+  LeaderboardEntry,
+  ModelResults,
+  RunResults,
+} from "@/types";
 import { AnswerViewer } from "@/components/viewer/AnswerViewer";
+import { Dashboard } from "@/components/viewer/Dashboard";
+import { ReasoningModal, ShortcutsModal } from "@/components/viewer/TraceModals";
+import { ViewerSelect } from "@/components/viewer/ViewerSelect";
+import {
+  buildSingleDialogItem,
+  buildSummaryDialogItem,
+  groupRunsByJudge,
+  type ViewerDialogItem,
+} from "@/components/viewer/traceUtils";
 
-type Tab = "dashboard" | "answers";
+type Tab = "answers" | "dashboard";
+type SortBy = "id" | "errors";
 
 export function ViewerPage() {
   const { modelId } = useParams<{ modelId: string }>();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const { theme, setTheme } = useTheme();
 
-  const tab = (searchParams.get("tab") as Tab) || "dashboard";
-  const selectedRun = parseInt(searchParams.get("run") || "0", 10);
-  const selectedDialog = parseInt(searchParams.get("dialog") || "0", 10);
+  const tab: Tab = searchParams.get("tab") === "dashboard" ? "dashboard" : "answers";
+  const variantParam = searchParams.get("variant");
+  const judgeParam = searchParams.get("judge");
+  const runParam = searchParams.get("run");
+  const dialogParam = searchParams.get("dialog");
+  const selectedDialogIdParam =
+    dialogParam !== null && /^\d+$/.test(dialogParam)
+      ? parseInt(dialogParam, 10)
+      : null;
+
   const selectedErrorTypes = useMemo(
     () => searchParams.get("errorTypes")?.split(",").filter(Boolean) ?? [],
     [searchParams]
@@ -25,130 +49,536 @@ export function ViewerPage() {
     [selectedErrorTypes]
   );
 
+  const [models, setModels] = useState<LeaderboardEntry[]>([]);
   const [data, setData] = useState<ModelResults | null>(null);
-  const [runData, setRunData] = useState<RunResults | null>(null);
+  const [runCache, setRunCache] = useState<Record<number, RunResults>>({});
+  const [combinedData, setCombinedData] = useState<CombinedResults | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadingTrace, setLoadingTrace] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [loadingRun, setLoadingRun] = useState(false);
+
+  const [search, setSearch] = useState("");
+  const [sortBy, setSortBy] = useState<SortBy>("id");
+  const [showNums, setShowNums] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
+  const [onlyConsensus, setOnlyConsensus] = useState(false);
+  const [mobileView, setMobileView] = useState<"list" | "detail">("list");
+  const [mobileOptsOpen, setMobileOptsOpen] = useState(false);
+
+  const [reasoningTarget, setReasoningTarget] = useState<{
+    runIndex: number;
+    dialogId: number;
+  } | null>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [stepMistakeSignal, setStepMistakeSignal] = useState<{
+    delta: number;
+    seq: number;
+  } | null>(null);
+  const [clearSelectionSignal, setClearSelectionSignal] = useState(0);
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const updateParams = useCallback(
     (updates: Record<string, string | undefined>) => {
-      setSearchParams((prev) => {
-        const next = new URLSearchParams(prev);
-        for (const [k, v] of Object.entries(updates)) {
-          if (v === undefined || v === "0" && k !== "tab") {
-            next.delete(k);
-          } else {
-            next.set(k, v);
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          for (const [k, v] of Object.entries(updates)) {
+            if (v === undefined) {
+              next.delete(k);
+            } else {
+              next.set(k, v);
+            }
           }
-        }
-        return next;
-      }, { replace: true });
+          return next;
+        },
+        { replace: true }
+      );
     },
     [setSearchParams]
   );
 
-  const setTab = useCallback(
-    (t: Tab) => {
-      if (t === "dashboard") {
-        updateParams({ tab: undefined, run: undefined, dialog: undefined, errorTypes: undefined });
-      } else {
-        updateParams({ tab: t });
-      }
-    },
-    [updateParams]
-  );
-
-  const setSelectedRun = useCallback(
-    (r: number) => updateParams({ run: r === 0 ? undefined : String(r), dialog: undefined }),
-    [updateParams]
-  );
-
-  const setSelectedDialog = useCallback(
-    (d: number) => updateParams({ dialog: d === 0 ? undefined : String(d) }),
-    [updateParams]
-  );
-
-  const toggleErrorType = useCallback(
-    (type: string) => {
-      const next = selectedErrorTypes.includes(type)
-        ? selectedErrorTypes.filter((t) => t !== type)
-        : [...selectedErrorTypes, type];
-
-      updateParams({
-        errorTypes: next.length > 0 ? next.join(",") : undefined,
-        dialog: undefined,
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getLeaderboard()
+      .then((list) => {
+        if (!cancelled) setModels(list);
+      })
+      .catch(() => {
+        // Не блокируем просмотр, если список моделей недоступен
       });
-    },
-    [selectedErrorTypes, updateParams]
-  );
-
-  const clearErrorTypes = useCallback(
-    () => updateParams({ errorTypes: undefined, dialog: undefined }),
-    [updateParams]
-  );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (!modelId) return;
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    setData(null);
+    setRunCache({});
+    setCombinedData(null);
+    setSearch("");
+    setReasoningTarget(null);
+    setMobileView("list");
+    setMobileOptsOpen(false);
+
     api
       .getModelResults(modelId)
-      .then(setData)
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
+      .then((res) => {
+        if (!cancelled) setData(res);
+      })
+      .catch((e) => {
+        if (!cancelled) setError(e.message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [modelId]);
 
-  useEffect(() => {
-    if (!modelId || tab !== "answers") return;
-    setLoadingRun(true);
-    api
-      .getRunResults(modelId, selectedRun)
-      .then(setRunData)
-      .catch((e) => setError(e.message))
-      .finally(() => setLoadingRun(false));
-  }, [modelId, selectedRun, tab]);
-
-  const errorTypeCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-
-    for (const result of runData?.results ?? []) {
-      for (const mistake of result.mistakes) {
-        counts.set(mistake.type, (counts.get(mistake.type) ?? 0) + 1);
-      }
-    }
-
-    return Array.from(counts.entries()).sort(([aType, aCount], [bType, bCount]) => {
-      if (aCount !== bCount) return bCount - aCount;
-      return (ERROR_TYPE_LABELS[aType] || aType).localeCompare(ERROR_TYPE_LABELS[bType] || bType);
-    });
-  }, [runData]);
-
-  const filteredResults = useMemo(() => {
-    const results = runData?.results ?? [];
-    const indexedResults = results.map((result, index) => ({ result, index }));
-
-    if (selectedErrorTypeSet.size === 0) {
-      return indexedResults;
-    }
-
-    return indexedResults.filter(({ result }) =>
-      result.mistakes.some((mistake) => selectedErrorTypeSet.has(mistake.type))
+  const variantsList = useMemo(() => data?.variants ?? [], [data]);
+  const primaryVariant = useMemo(() => {
+    if (variantsList.length === 0) return null;
+    return (
+      variantsList.find((v) => v.is_primary) ??
+      (data?.primary_variant_id
+        ? variantsList.find((v) => v.variant_id === data.primary_variant_id)
+        : undefined) ??
+      variantsList[0]
     );
-  }, [runData, selectedErrorTypeSet]);
+  }, [variantsList, data?.primary_variant_id]);
+
+  const activeVariant = useMemo(() => {
+    if (variantsList.length === 0) return null;
+    if (variantParam) {
+      const byId = variantsList.find((v) => v.variant_id === variantParam);
+      if (byId) return byId;
+      const lower = variantParam.toLowerCase();
+      const byLabel = variantsList.find((v) => v.label.toLowerCase() === lower);
+      if (byLabel) return byLabel;
+    }
+    return primaryVariant;
+  }, [variantsList, variantParam, primaryVariant]);
+
+  const hasVariantSelector = variantsList.length > 1;
+
+  const variantRuns = useMemo(() => {
+    if (!data) return [];
+    if (!hasVariantSelector || !activeVariant) return data.runs;
+    const filtered = data.runs.filter(
+      (r) => (r.variant_id || "default") === activeVariant.variant_id
+    );
+    return filtered.length > 0 ? filtered : data.runs;
+  }, [data, hasVariantSelector, activeVariant]);
+
+  const judgeGroups = useMemo(
+    () => groupRunsByJudge(variantRuns),
+    [variantRuns]
+  );
+
+  const variantDelta = useMemo(() => {
+    if (!hasVariantSelector || !activeVariant || !primaryVariant || activeVariant.is_primary) {
+      return null;
+    }
+    const diff = activeVariant.weighted_per_1k - primaryVariant.weighted_per_1k;
+    const sign = diff < 0 ? "−" : "+";
+    const tone: "good" | "bad" | "neutral" =
+      diff < -0.0001 ? "good" : diff > 0.0001 ? "bad" : "neutral";
+    return {
+      text: `${sign}${Math.abs(diff).toFixed(2)} к ${primaryVariant.label}`,
+      tone,
+    };
+  }, [hasVariantSelector, activeVariant, primaryVariant]);
+
+  const activeJudge = useMemo(() => {
+    if (judgeGroups.length === 0) return null;
+    if (judgeParam) {
+      const matched = judgeGroups.find((g) => g.key === judgeParam);
+      if (matched) return matched;
+    }
+    return judgeGroups[0];
+  }, [judgeGroups, judgeParam]);
+
+  const runMode: "summary" | number = useMemo(() => {
+    if (!activeJudge) return 0;
+    if (runParam === "summary" && activeJudge.supportsSummary) {
+      return "summary";
+    }
+    if (runParam !== null && /^\d+$/.test(runParam)) {
+      const parsed = parseInt(runParam, 10);
+      if (parsed >= 0 && parsed < activeJudge.runs.length) {
+        return parsed;
+      }
+      const byGlobal = activeJudge.runs.findIndex((r) => r.run_index === parsed);
+      if (byGlobal >= 0) return byGlobal;
+    }
+    return activeJudge.supportsSummary ? "summary" : 0;
+  }, [activeJudge, runParam]);
+
+  const activeGlobalRunIndex = useMemo(() => {
+    if (!activeJudge || runMode === "summary") return null;
+    return activeJudge.runs[runMode]?.run_index ?? null;
+  }, [activeJudge, runMode]);
 
   useEffect(() => {
-    if (tab !== "answers" || loadingRun || !runData?.results.length || filteredResults.length === 0) {
+    if (!modelId || tab !== "answers" || !activeJudge) return;
+
+    if (runMode === "summary") {
+      if (combinedData && combinedData.model_id === modelId) {
+        setLoadingTrace(false);
+        return;
+      }
+      let cancelled = false;
+      setLoadingTrace(true);
+      api
+        .getCombinedResults(modelId)
+        .then((res) => {
+          if (!cancelled) setCombinedData(res);
+        })
+        .catch((e) => {
+          if (!cancelled) setError(e.message);
+        })
+        .finally(() => {
+          if (!cancelled) setLoadingTrace(false);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (activeGlobalRunIndex === null) return;
+    if (
+      (combinedData && combinedData.model_id === modelId) ||
+      runCache[activeGlobalRunIndex]
+    ) {
+      setLoadingTrace(false);
       return;
     }
 
-    const selectedVisible = filteredResults.some(({ index }) => index === selectedDialog);
-    if (!selectedVisible) {
-      setSelectedDialog(filteredResults[0].index);
+    let cancelled = false;
+    setLoadingTrace(true);
+    api
+      .getRunResults(modelId, activeGlobalRunIndex)
+      .then((res) => {
+        if (!cancelled) {
+          setRunCache((prev) => ({ ...prev, [activeGlobalRunIndex]: res }));
+        }
+      })
+      .catch((e) => {
+        if (!cancelled) setError(e.message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingTrace(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [modelId, tab, activeJudge, runMode, activeGlobalRunIndex, combinedData, runCache]);
+
+  const dialogItems = useMemo<ViewerDialogItem[]>(() => {
+    if (!activeJudge) return [];
+
+    if (runMode === "summary") {
+      if (!combinedData || combinedData.model_id !== modelId) return [];
+      return combinedData.results.map((entry) =>
+        buildSummaryDialogItem(
+          entry.dialog_id,
+          entry.dialog,
+          activeJudge.runs,
+          entry.runs
+        )
+      );
     }
-  }, [filteredResults, loadingRun, runData, selectedDialog, setSelectedDialog, tab]);
+
+    if (activeGlobalRunIndex === null) return [];
+    const summary = activeJudge.runs[runMode];
+
+    if (runCache[activeGlobalRunIndex]) {
+      const rr = runCache[activeGlobalRunIndex];
+      const hasR = Boolean(rr.has_reasoning || summary?.has_reasoning);
+      return rr.results.map((r) =>
+        buildSingleDialogItem(r, activeGlobalRunIndex, hasR)
+      );
+    }
+
+    if (combinedData && combinedData.model_id === modelId) {
+      const list: ViewerDialogItem[] = [];
+      for (const row of combinedData.results) {
+        const entry = row.runs.find((r) => r.run_index === activeGlobalRunIndex);
+        if (!entry) continue;
+        list.push(
+          buildSingleDialogItem(
+            {
+              dialog_id: row.dialog_id,
+              dialog: row.dialog,
+              answer: entry.answer,
+              tokens: entry.tokens,
+              error: entry.error,
+              judge_error: entry.judge_error,
+              generation_metadata: entry.generation_metadata,
+              mistakes: entry.mistakes,
+              mistakes_count: entry.mistakes_count,
+              splitted_answer: entry.splitted_answer,
+              judge_passes_meta: entry.judge_passes_meta,
+            },
+            activeGlobalRunIndex,
+            Boolean(entry.has_reasoning || summary?.has_reasoning)
+          )
+        );
+      }
+      return list;
+    }
+
+    return [];
+  }, [activeJudge, runMode, activeGlobalRunIndex, combinedData, runCache, modelId]);
+
+  const visibleDialogs = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    let list = dialogItems;
+
+    if (selectedErrorTypeSet.size > 0) {
+      list = list.filter((item) =>
+        item.mistakes.some((m) => selectedErrorTypeSet.has(m.type))
+      );
+    }
+
+    if (q) {
+      list = list.filter((item) => {
+        const numStr = String(item.dialog_id + 1);
+        return (
+          `#${numStr}`.includes(q) ||
+          numStr.includes(q) ||
+          item.prompt.toLowerCase().includes(q) ||
+          item.answer.toLowerCase().includes(q)
+        );
+      });
+    }
+
+    const sorted = [...list];
+    if (sortBy === "errors") {
+      sorted.sort((a, b) => {
+        const aFail = Boolean(a.error || a.judge_error);
+        const bFail = Boolean(b.error || b.judge_error);
+        if (aFail !== bFail) return bFail ? 1 : -1;
+        const aCnt =
+          selectedErrorTypeSet.size > 0
+            ? a.mistakes.filter((m) => selectedErrorTypeSet.has(m.type)).length
+            : a.mistakes.length;
+        const bCnt =
+          selectedErrorTypeSet.size > 0
+            ? b.mistakes.filter((m) => selectedErrorTypeSet.has(m.type)).length
+            : b.mistakes.length;
+        return bCnt - aCnt || a.dialog_id - b.dialog_id;
+      });
+    } else {
+      sorted.sort((a, b) => a.dialog_id - b.dialog_id);
+    }
+
+    return sorted;
+  }, [dialogItems, search, sortBy, selectedErrorTypeSet]);
+
+  const selectedItem = useMemo(() => {
+    if (dialogItems.length === 0) return null;
+    const pool = selectedErrorTypeSet.size > 0 ? visibleDialogs : dialogItems;
+    if (pool.length === 0) return null;
+    if (selectedDialogIdParam !== null) {
+      const byId = pool.find((d) => d.dialog_id === selectedDialogIdParam);
+      if (byId) return byId;
+      if (selectedErrorTypeSet.size === 0 && selectedDialogIdParam < dialogItems.length) {
+        return dialogItems[selectedDialogIdParam];
+      }
+    }
+    return visibleDialogs[0] ?? pool[0];
+  }, [dialogItems, visibleDialogs, selectedDialogIdParam, selectedErrorTypeSet]);
+
+  const selectDialog = useCallback(
+    (dialogId: number) => {
+      const isFirst = dialogItems[0]?.dialog_id === dialogId;
+      updateParams({ dialog: isFirst ? undefined : String(dialogId) });
+    },
+    [dialogItems, updateParams]
+  );
+
+  const stepDialog = useCallback(
+    (delta: number) => {
+      if (visibleDialogs.length === 0) return;
+      const cur = selectedItem
+        ? visibleDialogs.findIndex((d) => d.dialog_id === selectedItem.dialog_id)
+        : 0;
+      const nextIdx = Math.max(
+        0,
+        Math.min(visibleDialogs.length - 1, (cur === -1 ? 0 : cur) + delta)
+      );
+      selectDialog(visibleDialogs[nextIdx].dialog_id);
+    },
+    [visibleDialogs, selectedItem, selectDialog]
+  );
+
+  useEffect(() => {
+    if (tab !== "answers") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = document.activeElement?.tagName;
+      const inInput = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+
+      if (e.key === "Escape") {
+        setReasoningTarget(null);
+        setShortcutsOpen(false);
+        setClearSelectionSignal((n) => n + 1);
+        return;
+      }
+      if (
+        inInput ||
+        reasoningTarget !== null ||
+        shortcutsOpen ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey
+      ) {
+        return;
+      }
+
+      if (e.key === "/") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.key === "ArrowDown" || e.key === "j" || e.key === "J") {
+        e.preventDefault();
+        stepDialog(1);
+      } else if (e.key === "ArrowUp" || e.key === "k" || e.key === "K") {
+        e.preventDefault();
+        stepDialog(-1);
+      } else if (e.key === "]") {
+        e.preventDefault();
+        setStepMistakeSignal((prev) => ({ delta: 1, seq: (prev?.seq ?? 0) + 1 }));
+      } else if (e.key === "[") {
+        e.preventDefault();
+        setStepMistakeSignal((prev) => ({ delta: -1, seq: (prev?.seq ?? 0) + 1 }));
+      } else if (e.key === "n" || e.key === "N") {
+        setShowNums((v) => !v);
+      } else if (e.key === "f" || e.key === "F") {
+        setFocusMode((v) => !v);
+      } else if (e.key === "?") {
+        setShortcutsOpen((v) => !v);
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [tab, stepDialog, reasoningTarget, shortcutsOpen]);
+
+  const modelOptions = useMemo(() => {
+    if (!data) return [];
+    const list = models.map((m) => ({
+      value: m.model_id,
+      label: m.display_name,
+      prefix: m.rank ? `#${m.rank}` : undefined,
+      meta:
+        typeof m.weighted_per_1k === "number"
+          ? m.weighted_per_1k.toFixed(2)
+          : undefined,
+    }));
+    if (!list.some((m) => m.value === data.model_id)) {
+      list.unshift({
+        value: data.model_id,
+        label: data.display_name,
+        prefix: undefined,
+        meta: undefined,
+      });
+    }
+    return list;
+  }, [models, data]);
+
+  const cycleTheme = () => {
+    const order = ["light", "dark", "system"] as const;
+    const next = order[(order.indexOf(theme) + 1) % order.length];
+    setTheme(next);
+  };
+
+  const ThemeIcon = theme === "dark" ? Moon : theme === "light" ? Sun : Monitor;
+  const themeTitle =
+    theme === "dark"
+      ? "Тема: тёмная"
+      : theme === "light"
+      ? "Тема: светлая"
+      : "Тема: системная";
+
+  const setTab = (nextTab: Tab) => {
+    updateParams({ tab: nextTab === "answers" ? undefined : "dashboard" });
+  };
+
+  const handleVariantChange = (nextVariantId: string) => {
+    updateParams({
+      variant:
+        nextVariantId === primaryVariant?.variant_id ? undefined : nextVariantId,
+      run: undefined,
+    });
+  };
+
+  const handleJudgeChange = (nextJudgeKey: string) => {
+    updateParams({
+      judge: nextJudgeKey === judgeGroups[0]?.key ? undefined : nextJudgeKey,
+      run: undefined,
+    });
+  };
+
+  const handleRunChange = (nextMode: "summary" | number) => {
+    if (!activeJudge) return;
+    const isDefault = activeJudge.supportsSummary
+      ? nextMode === "summary"
+      : nextMode === 0;
+    updateParams({
+      run: isDefault ? undefined : String(nextMode),
+    });
+  };
+
+  const clearExternalErrorTypes = useCallback(() => {
+    updateParams({ errorTypes: undefined });
+  }, [updateParams]);
+
+  const hasRunSelector = Boolean(activeJudge && activeJudge.runs.length > 1);
+  const hasJudgeSelector = judgeGroups.length > 1;
+  const hasMobileOpts =
+    hasVariantSelector || (tab === "answers" && (hasRunSelector || hasJudgeSelector));
+
+  const renderRunButtons = () => {
+    if (!activeJudge || activeJudge.runs.length <= 1) return null;
+    const options: { val: "summary" | number; label: string }[] = [];
+    if (activeJudge.supportsSummary) {
+      options.push({ val: "summary", label: `Все ${activeJudge.runs.length}` });
+    }
+    activeJudge.runs.forEach((_, idx) => {
+      options.push({ val: idx, label: String(idx + 1) });
+    });
+    return options.map((opt) => {
+      const active = runMode === opt.val;
+      return (
+        <button
+          key={String(opt.val)}
+          type="button"
+          onClick={() => handleRunChange(opt.val)}
+          className={cn(
+            "px-2 py-1 rounded-md tabular-nums transition-colors duration-150",
+            active
+              ? "bg-secondary text-foreground font-medium"
+              : "text-muted-foreground hover:text-foreground viewer-hover"
+          )}
+        >
+          {opt.label}
+        </button>
+      );
+    });
+  };
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-64 text-muted-foreground">
+      <div className="h-screen flex items-center justify-center bg-background text-xs text-muted-foreground">
         Загрузка...
       </div>
     );
@@ -156,225 +586,480 @@ export function ViewerPage() {
 
   if (error || !data) {
     return (
-      <div className="flex items-center justify-center h-64 text-destructive">
-        Ошибка: {error || "Данные не найдены"}
+      <div className="h-screen flex flex-col items-center justify-center gap-3 bg-background text-sm">
+        <div className="text-destructive">{error || "Данные не найдены"}</div>
+        <Link
+          to="/"
+          className="text-xs text-muted-foreground hover:text-foreground transition-colors duration-150"
+        >
+          Лидерборд
+        </Link>
       </div>
     );
   }
 
-  const currentResult: DialogResult | null =
-    runData?.results?.[selectedDialog] ?? null;
-  const currentResultMatchesFilter =
-    !!currentResult &&
-    (selectedErrorTypeSet.size === 0 ||
-      currentResult.mistakes.some((mistake) => selectedErrorTypeSet.has(mistake.type)));
+  const tagEntries = Object.entries(data.tags || {}).filter(([, v]) => Boolean(v));
 
   return (
-    <div className="max-w-[1600px] mx-auto px-6 py-6 flex flex-col h-[calc(100vh-57px)]">
-      <div className="flex items-center gap-4 mb-4 flex-shrink-0">
-        <Link
-          to="/"
-          className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground transition-colors"
-        >
-          <ArrowLeft className="w-4 h-4" /> Назад
-        </Link>
-        <h1 className="text-xl font-bold">{data.display_name}</h1>
-        {data.tags &&
-          Object.entries(data.tags).map(
-            ([k, v]) =>
-              v && (
-                <span
-                  key={k}
-                  className="text-xs px-2 py-0.5 rounded bg-secondary text-secondary-foreground"
+    <div className="h-screen flex flex-col overflow-hidden bg-background text-foreground">
+      {/* Единая верхняя панель */}
+      <header className="shrink-0 border-b border-border bg-background">
+        <div className="h-12 px-3 sm:px-4 flex items-center gap-2 sm:gap-3 min-w-0">
+          {tab === "answers" && mobileView === "detail" && (
+            <button
+              type="button"
+              onClick={() => setMobileView("list")}
+              className="md:hidden text-xs font-medium px-2 py-1.5 -ml-1.5 rounded-md text-muted-foreground hover:text-foreground viewer-hover shrink-0"
+            >
+              Промпты
+            </button>
+          )}
+
+          <Link
+            to="/"
+            className={cn(
+              "text-xs text-muted-foreground hover:text-foreground transition-colors duration-150 shrink-0",
+              tab === "answers" && mobileView === "detail" && "hidden md:inline-block"
+            )}
+          >
+            Лидерборд
+          </Link>
+
+          <span className="h-4 w-px bg-border shrink-0" aria-hidden="true" />
+
+          {modelOptions.length > 1 ? (
+            <ViewerSelect
+              ariaLabel="Модель"
+              value={data.model_id}
+              options={modelOptions}
+              searchable
+              searchPlaceholder="Найти модель..."
+              menuWidthClass="w-[290px]"
+              onChange={(nextId) => {
+                const qs = tab === "dashboard" ? "?tab=dashboard" : "";
+                navigate(`/results/${nextId}${qs}`);
+              }}
+              triggerClassName="text-sm font-medium text-foreground px-2 py-1.5 viewer-hover flex-1 sm:flex-initial min-w-0 max-w-full sm:max-w-[260px]"
+            />
+          ) : (
+            <span className="text-sm font-medium text-foreground truncate flex-1 sm:flex-initial min-w-0 sm:max-w-[240px]">
+              {data.display_name}
+            </span>
+          )}
+
+          {hasVariantSelector && activeVariant && (
+            <>
+              <span className="hidden sm:block h-4 w-px bg-border shrink-0" aria-hidden="true" />
+              <div className="hidden sm:block shrink-0">
+                <ViewerSelect
+                  ariaLabel="Вариант замера"
+                  value={activeVariant.variant_id}
+                  options={variantsList.map((v) => ({
+                    value: v.variant_id,
+                    label: v.label,
+                    meta: v.weighted_per_1k.toFixed(2),
+                  }))}
+                  menuWidthClass="min-w-[180px] max-w-[260px]"
+                  onChange={handleVariantChange}
+                  triggerClassName="bg-secondary text-xs font-medium text-foreground px-2.5 py-1 max-w-[150px] sm:max-w-[190px]"
+                />
+              </div>
+            </>
+          )}
+
+          <span className="hidden sm:block h-4 w-px bg-border shrink-0" aria-hidden="true" />
+
+          <div className="hidden sm:flex items-center gap-1 text-xs shrink-0">
+            <button
+              type="button"
+              onClick={() => setTab("answers")}
+              className={cn(
+                "px-2 py-1 rounded-md transition-colors duration-150",
+                tab === "answers"
+                  ? "bg-secondary text-foreground font-medium"
+                  : "text-muted-foreground hover:text-foreground viewer-hover"
+              )}
+            >
+              Ответы
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab("dashboard")}
+              className={cn(
+                "px-2 py-1 rounded-md transition-colors duration-150",
+                tab === "dashboard"
+                  ? "bg-secondary text-foreground font-medium"
+                  : "text-muted-foreground hover:text-foreground viewer-hover"
+              )}
+            >
+              Дашборд
+            </button>
+          </div>
+
+          <div className="ml-auto flex items-center gap-3 shrink-0">
+            {tab === "answers" && hasRunSelector && (
+              <div className="hidden sm:flex items-center gap-1 text-xs">
+                {renderRunButtons()}
+              </div>
+            )}
+
+            {tab === "answers" && hasRunSelector && hasJudgeSelector && (
+              <span className="hidden sm:block h-4 w-px bg-border shrink-0" aria-hidden="true" />
+            )}
+
+            {tab === "answers" && hasJudgeSelector && activeJudge && (
+              <div className="hidden sm:flex items-center gap-2 shrink-0">
+                <label
+                  htmlFor="viewerJudgeSelect"
+                  className="hidden lg:inline text-xs text-muted-foreground"
                 >
-                  {k}: {v}
-                </span>
-              )
-          )}
-      </div>
+                  Судья
+                </label>
+                <ViewerSelect
+                  id="viewerJudgeSelect"
+                  ariaLabel="Судья"
+                  value={activeJudge.key}
+                  align="right"
+                  options={judgeGroups.map((g) => ({
+                    value: g.key,
+                    label: g.label,
+                  }))}
+                  menuWidthClass="min-w-[200px] max-w-[280px]"
+                  onChange={handleJudgeChange}
+                  triggerClassName="text-xs font-medium text-foreground px-2 py-1.5 viewer-hover max-w-[190px]"
+                />
+              </div>
+            )}
 
-      <div className="flex items-center gap-2 mb-4 flex-shrink-0 overflow-hidden">
-        <button
-          onClick={() => setTab("dashboard")}
-          className={cn(
-            "px-3 py-1.5 rounded-md text-sm font-medium transition-colors",
-            tab === "dashboard"
-              ? "bg-primary text-primary-foreground"
-              : "text-muted-foreground hover:text-foreground hover:bg-secondary"
-          )}
-        >
-          Дашборд
-        </button>
-        <button
-          onClick={() => setTab("answers")}
-          className={cn(
-            "px-3 py-1.5 rounded-md text-sm font-medium transition-colors",
-            tab === "answers"
-              ? "bg-primary text-primary-foreground"
-              : "text-muted-foreground hover:text-foreground hover:bg-secondary"
-          )}
-        >
-          Ответы
-        </button>
+            <button
+              type="button"
+              onClick={cycleTheme}
+              aria-label={themeTitle}
+              title={themeTitle}
+              className="p-1.5 -mr-1.5 rounded-md text-muted-foreground hover:text-foreground viewer-hover shrink-0"
+            >
+              <ThemeIcon className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
 
-        {tab === "answers" && data.runs.length > 1 && (
-          <div className="flex items-center gap-1 ml-4">
-            <span className="text-xs text-muted-foreground">Прогон:</span>
-            {data.runs.map((_, i) => (
+        <div className="sm:hidden h-10 px-3 border-t border-border/60 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1 text-xs">
+            <button
+              type="button"
+              onClick={() => setTab("answers")}
+              className={cn(
+                "px-2.5 py-1 rounded-md transition-colors duration-150",
+                tab === "answers"
+                  ? "bg-secondary text-foreground font-medium"
+                  : "text-muted-foreground hover:text-foreground viewer-hover"
+              )}
+            >
+              Ответы
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab("dashboard")}
+              className={cn(
+                "px-2.5 py-1 rounded-md transition-colors duration-150",
+                tab === "dashboard"
+                  ? "bg-secondary text-foreground font-medium"
+                  : "text-muted-foreground hover:text-foreground viewer-hover"
+              )}
+            >
+              Дашборд
+            </button>
+          </div>
+
+          {hasMobileOpts && (
+            <button
+              type="button"
+              onClick={() => setMobileOptsOpen((v) => !v)}
+              className={cn(
+                "text-xs font-medium px-2.5 py-1 rounded-md transition-colors shrink-0",
+                mobileOptsOpen
+                  ? "bg-primary text-primary-foreground"
+                  : "bg-secondary text-foreground"
+              )}
+            >
+              Параметры
+            </button>
+          )}
+        </div>
+
+        {hasMobileOpts && mobileOptsOpen && (
+          <div className="sm:hidden px-4 py-3 border-t border-border space-y-3">
+            {hasVariantSelector && activeVariant && (
+              <div className="flex items-center justify-between gap-4">
+                <label
+                  htmlFor="viewerVariantSelectMobile"
+                  className="text-xs text-muted-foreground"
+                >
+                  Вариант
+                </label>
+                <ViewerSelect
+                  id="viewerVariantSelectMobile"
+                  ariaLabel="Вариант"
+                  value={activeVariant.variant_id}
+                  align="right"
+                  options={variantsList.map((v) => ({
+                    value: v.variant_id,
+                    label: v.label,
+                    meta: v.weighted_per_1k.toFixed(2),
+                  }))}
+                  menuWidthClass="min-w-[180px] max-w-[240px]"
+                  onChange={handleVariantChange}
+                  triggerClassName="text-xs font-medium bg-secondary text-foreground px-2.5 py-1.5 max-w-[200px]"
+                />
+              </div>
+            )}
+            {tab === "answers" && hasRunSelector && (
+              <div className="flex items-center justify-between gap-4">
+                <span className="text-xs text-muted-foreground">Прогон</span>
+                <div className="flex items-center gap-1 text-xs">
+                  {renderRunButtons()}
+                </div>
+              </div>
+            )}
+            {tab === "answers" && hasJudgeSelector && activeJudge && (
+              <div className="flex items-center justify-between gap-4">
+                <label
+                  htmlFor="viewerJudgeSelectMobile"
+                  className="text-xs text-muted-foreground"
+                >
+                  Судья
+                </label>
+                <ViewerSelect
+                  id="viewerJudgeSelectMobile"
+                  ariaLabel="Судья"
+                  value={activeJudge.key}
+                  align="right"
+                  options={judgeGroups.map((g) => ({
+                    value: g.key,
+                    label: g.label,
+                  }))}
+                  menuWidthClass="min-w-[180px] max-w-[240px]"
+                  onChange={handleJudgeChange}
+                  triggerClassName="text-xs font-medium bg-secondary text-foreground px-2.5 py-1.5 max-w-[200px]"
+                />
+              </div>
+            )}
+          </div>
+        )}
+      </header>
+
+      {tab === "dashboard" ? (
+        <div className="flex-1 overflow-y-auto">
+          <div className="max-w-[1280px] mx-auto px-6 py-8 space-y-6">
+            {tagEntries.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                {tagEntries.map(([k, v]) => (
+                  <span
+                    key={k}
+                    className="text-xs px-2 py-1 rounded-md bg-secondary text-secondary-foreground"
+                  >
+                    {k}: {v}
+                  </span>
+                ))}
+              </div>
+            )}
+            <Dashboard data={data} summary={activeVariant ?? undefined} />
+          </div>
+        </div>
+      ) : (
+        <div className="flex-1 flex min-h-0 overflow-hidden">
+          {/* Список промптов */}
+          <aside
+            className={cn(
+              "w-full md:w-64 shrink-0 border-r border-border bg-background flex-col min-h-0",
+              mobileView === "detail" ? "hidden md:flex" : "flex"
+            )}
+          >
+            <div className="h-12 px-4 border-b border-border flex items-center gap-2 shrink-0">
+              <Search
+                className="w-4 h-4 text-muted-foreground shrink-0"
+                aria-hidden="true"
+              />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Поиск"
+                aria-label="Поиск"
+                className="flex-1 min-w-0 bg-transparent text-xs text-foreground placeholder:text-muted-foreground/70 focus:outline-none py-1.5"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch("")}
+                  aria-label="Очистить поиск"
+                  className="text-xs text-muted-foreground hover:text-foreground px-1.5 py-1 rounded-md viewer-hover shrink-0"
+                >
+                  ×
+                </button>
+              )}
               <button
-                key={i}
-                onClick={() => setSelectedRun(i)}
+                type="button"
+                aria-pressed={sortBy === "errors"}
+                aria-label={
+                  sortBy === "errors"
+                    ? "Сортировать по номеру"
+                    : "Сортировать по числу ошибок"
+                }
+                title={
+                  sortBy === "errors"
+                    ? "Сортировка по ошибкам"
+                    : "Сортировка по номеру"
+                }
+                onClick={() =>
+                  setSortBy((prev) => (prev === "id" ? "errors" : "id"))
+                }
                 className={cn(
-                  "px-2 py-0.5 rounded text-xs font-medium transition-colors",
-                  selectedRun === i
+                  "shrink-0 p-1.5 -mr-1.5 rounded-md transition-colors duration-150",
+                  sortBy === "errors"
                     ? "bg-secondary text-foreground"
-                    : "text-muted-foreground hover:text-foreground"
+                    : "text-muted-foreground hover:text-foreground viewer-hover"
                 )}
               >
-                #{i + 1}
+                <svg
+                  className="w-4 h-4"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  aria-hidden="true"
+                >
+                  <path d="M4 7h16M4 12h10M4 17h5" />
+                </svg>
               </button>
-            ))}
-          </div>
-        )}
-
-        {tab === "answers" && (
-          <div className="scrollbar-hidden flex min-w-0 flex-1 items-center gap-1 ml-auto overflow-x-auto whitespace-nowrap">
-            <span className="text-xs text-muted-foreground mr-1 shrink-0">Тип ошибки:</span>
-            {loadingRun ? (
-              <span className="text-xs text-muted-foreground shrink-0">загрузка...</span>
-            ) : errorTypeCounts.length === 0 ? (
-              <span className="text-xs text-muted-foreground shrink-0">ошибок нет</span>
-            ) : (
-              errorTypeCounts.map(([type, count]) => {
-                const active = selectedErrorTypeSet.has(type);
-
-                return (
-                  <button
-                    key={type}
-                    onClick={() => toggleErrorType(type)}
-                    className={cn(
-                      "shrink-0 px-2 py-0.5 rounded-full border text-xs font-medium transition-colors",
-                      active
-                        ? "border-transparent text-white"
-                        : "border-border text-muted-foreground hover:text-foreground hover:bg-secondary"
-                    )}
-                    style={
-                      active
-                        ? { backgroundColor: ERROR_TYPE_COLORS[type] || "#6b7280" }
-                        : undefined
-                    }
-                  >
-                    {ERROR_TYPE_LABELS[type] || type} · {count}
-                  </button>
-                );
-              })
-            )}
-            {selectedErrorTypes.length > 0 && (
-              <button
-                onClick={clearErrorTypes}
-                className="shrink-0 px-2 py-0.5 rounded-full text-xs text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
-              >
-                Сбросить
-              </button>
-            )}
-          </div>
-        )}
-      </div>
-
-      {tab === "dashboard" && <Dashboard data={data} />}
-
-      {tab === "answers" && (
-        <div className="flex-1 flex gap-4 overflow-hidden min-h-0">
-          <div
-            className="w-[200px] flex-shrink-0 bg-card border border-border rounded-lg overflow-auto outline-none focus:ring-2 focus:ring-primary/30"
-            tabIndex={0}
-            onKeyDown={(e) => {
-              const count = filteredResults.length;
-              if (count === 0) return;
-              const currentFilteredIndex = filteredResults.findIndex(
-                ({ index }) => index === selectedDialog
-              );
-              const cursorIndex = currentFilteredIndex === -1 ? 0 : currentFilteredIndex;
-
-              if (e.key === "ArrowDown") {
-                e.preventDefault();
-                setSelectedDialog(filteredResults[Math.min(cursorIndex + 1, count - 1)].index);
-              } else if (e.key === "ArrowUp") {
-                e.preventDefault();
-                setSelectedDialog(filteredResults[Math.max(cursorIndex - 1, 0)].index);
-              }
-            }}
-          >
-            <div className="p-2 text-xs font-bold uppercase text-muted-foreground border-b border-border">
-              Промпты
             </div>
-            <div className="p-1">
-              {loadingRun ? (
-                <div className="p-4 text-xs text-muted-foreground">Загрузка...</div>
-              ) : filteredResults.length === 0 ? (
-                <div className="p-4 text-xs text-muted-foreground">
-                  {selectedErrorTypes.length > 0
-                    ? "Нет промптов с выбранными типами ошибок"
-                    : "Промптов нет"}
+
+            <nav aria-label="Промпты" className="flex-1 overflow-y-auto py-2 min-h-0">
+              {loadingTrace && dialogItems.length === 0 ? (
+                <div className="px-4 py-8 text-xs text-muted-foreground">
+                  Загрузка...
+                </div>
+              ) : visibleDialogs.length === 0 ? (
+                <div className="px-4 py-8 text-xs text-muted-foreground">
+                  Ничего не найдено
                 </div>
               ) : (
-                filteredResults.map(({ result: r, index: i }) => {
-                  const visibleMistakes = selectedErrorTypeSet.size === 0
-                    ? r.mistakes
-                    : r.mistakes.filter((mistake) => selectedErrorTypeSet.has(mistake.type));
-                  const total = visibleMistakes.length;
-                  const hasL3 = visibleMistakes.some((mistake) => mistake.level === 3);
-                  const hasL2 = visibleMistakes.some((mistake) => mistake.level === 2);
+                visibleDialogs.map((item) => {
+                  const active = selectedItem?.dialog_id === item.dialog_id;
+                  const rowMistakes =
+                    selectedErrorTypeSet.size > 0
+                      ? item.mistakes.filter((m) => selectedErrorTypeSet.has(m.type))
+                      : item.mistakes;
+                  const hasL3 = rowMistakes.some((m) => m.level === 3);
+                  const isCycle = item.error === "generation_cycle_detected";
+                  const isFail = Boolean(item.error || item.judge_error);
 
                   return (
                     <button
-                      key={i}
-                      onClick={() => setSelectedDialog(i)}
+                      key={item.dialog_id}
+                      type="button"
+                      onClick={() => {
+                        selectDialog(item.dialog_id);
+                        setMobileView("detail");
+                      }}
                       className={cn(
-                        "w-full text-left px-2 py-1.5 rounded text-xs transition-colors mb-0.5",
-                        selectedDialog === i
-                          ? "bg-primary/20 text-primary"
-                          : "hover:bg-secondary text-muted-foreground hover:text-foreground",
-                        r.error && "text-destructive"
+                        "w-full text-left px-4 py-3 flex items-baseline gap-2",
+                        active ? "viewer-active" : "viewer-hover"
                       )}
                     >
-                      <div className="flex items-center justify-between">
-                        <span>#{r.dialog_id + 1}</span>
-                        {total > 0 && (
-                          <span
-                            className={cn(
-                              "font-bold",
-                              hasL3
-                                ? "text-red-600"
-                                : hasL2
-                                ? "text-amber-600"
-                                : "text-yellow-600"
-                            )}
-                          >
-                            {total}
-                          </span>
+                      <span className="w-8 shrink-0 text-xs tabular-nums text-muted-foreground">
+                        #{item.dialog_id + 1}
+                      </span>
+                      <span
+                        className={cn(
+                          "flex-1 min-w-0 text-xs leading-snug line-clamp-2 text-foreground",
+                          active && "font-medium"
                         )}
-                      </div>
+                      >
+                        {item.prompt || `Диалог #${item.dialog_id + 1}`}
+                      </span>
+                      {isCycle ? (
+                        <span className="text-xs shrink-0 pl-2 viewer-lvl-3">
+                          цикл
+                        </span>
+                      ) : isFail ? (
+                        <span className="text-xs shrink-0 pl-2 viewer-lvl-3">
+                          сбой
+                        </span>
+                      ) : rowMistakes.length === 0 ? (
+                        <span className="text-xs tabular-nums shrink-0 pl-2 text-muted-foreground opacity-45">
+                          0
+                        </span>
+                      ) : (
+                        <span
+                          className={cn(
+                            "text-xs tabular-nums shrink-0 pl-2 font-medium",
+                            hasL3 ? "viewer-lvl-3" : "text-foreground"
+                          )}
+                        >
+                          {rowMistakes.length}
+                        </span>
+                      )}
                     </button>
                   );
                 })
               )}
-            </div>
-          </div>
+            </nav>
+          </aside>
 
-          <div className="flex-1 overflow-auto">
-            {currentResult && currentResultMatchesFilter ? (
-              <AnswerViewer result={currentResult} selectedErrorTypes={selectedErrorTypes} />
+          {/* Детали выбранного диалога */}
+          <main
+            className={cn(
+              "flex-1 flex-col min-w-0 min-h-0 overflow-hidden bg-background",
+              mobileView === "detail" ? "flex" : "hidden md:flex"
+            )}
+          >
+            {loadingTrace && !selectedItem ? (
+              <div className="flex-1 flex items-center justify-center text-xs text-muted-foreground">
+                Загрузка...
+              </div>
+            ) : selectedItem ? (
+              <AnswerViewer
+                item={selectedItem}
+                viewKey={`${activeVariant?.variant_id ?? ""}:${activeJudge?.key ?? ""}:${String(runMode)}`}
+                showNums={showNums}
+                onToggleNums={() => setShowNums((v) => !v)}
+                focusMode={focusMode}
+                onToggleFocus={() => setFocusMode((v) => !v)}
+                onlyConsensus={onlyConsensus}
+                onToggleConsensus={setOnlyConsensus}
+                selectedErrorTypes={selectedErrorTypes}
+                onClearExternalErrorTypes={clearExternalErrorTypes}
+                singleJudgeLabel={!hasJudgeSelector ? activeJudge?.label ?? null : null}
+                variantDelta={variantDelta}
+                onOpenReasoning={(runIndex, dialogId) =>
+                  setReasoningTarget({ runIndex, dialogId })
+                }
+                stepMistakeSignal={stepMistakeSignal}
+                clearSelectionSignal={clearSelectionSignal}
+              />
             ) : (
-              <div className="text-muted-foreground text-center py-16">
-                {selectedErrorTypes.length > 0
-                  ? "Нет промптов с выбранными типами ошибок"
-                  : "Выберите промпт слева"}
+              <div className="flex-1 flex items-center justify-center text-xs text-muted-foreground">
+                Выберите промпт
               </div>
             )}
-          </div>
+          </main>
         </div>
       )}
+
+      <ReasoningModal
+        open={reasoningTarget !== null}
+        modelId={data.model_id}
+        runIndex={reasoningTarget?.runIndex ?? null}
+        dialogId={reasoningTarget?.dialogId ?? 0}
+        onClose={() => setReasoningTarget(null)}
+      />
+
+      <ShortcutsModal
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
+      />
     </div>
   );
 }

@@ -30,7 +30,7 @@ async def lifespan(app: FastAPI):
     app.state.db = db
 
     # Парсинг логов
-    log_store = LogStore(settings.logs_v2_dir)
+    log_store = LogStore(settings.logs_v2_dir, repo_path=settings.repo_path)
     log_store.reload()
     app.state.log_store = log_store
     logger.info(f"Загружено моделей: {len(log_store.get_model_ids())}")

@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 from ipaddress import ip_address, ip_network
-from typing import List, Literal, Union
+from typing import List, Literal, Optional, Union
 from dataclasses import dataclass, field
 
 
@@ -13,6 +13,8 @@ class Settings:
     ip_whitelist: List[Union[str]] = field(default_factory=list)
     # Путь к директории с V2-логами
     logs_v2_dir: Path = Path("logs_v2")
+    # Опциональная локальная папка с файлами рассуждений судьи (<think>)
+    reasoning_dir: Optional[Path] = None
     # URL PostgreSQL базы
     database_url: str = "postgresql+psycopg://ruqualbench:ruqualbench@localhost:5432/ruqualbench"
     # Путь к корню git-репозитория (для git pull)
@@ -53,6 +55,8 @@ def load_settings() -> Settings:
     whitelist = [s.strip() for s in whitelist_raw.split(",") if s.strip()]
 
     logs_dir = os.getenv("LOGS_V2_DIR", "logs_v2")
+    reasoning_raw = (os.getenv("REASONING_DIR") or os.getenv("JUDGE_SAVE_REASONING_DIR") or "").strip()
+    reasoning_dir = Path(reasoning_raw) if reasoning_raw else None
     database_url = os.getenv(
         "DATABASE_URL",
         "postgresql+psycopg://ruqualbench:ruqualbench@localhost:5432/ruqualbench",
@@ -69,6 +73,7 @@ def load_settings() -> Settings:
         admin_password=os.getenv("ADMIN_PASSWORD", ""),
         ip_whitelist=whitelist,
         logs_v2_dir=Path(logs_dir),
+        reasoning_dir=reasoning_dir,
         database_url=database_url,
         repo_path=Path(repo_path),
         sync_source=sync_source,  # type: ignore[arg-type]

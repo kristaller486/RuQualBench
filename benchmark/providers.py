@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from benchmark.transport import TransportConfig
+from benchmark.transport import TransportConfig, parse_optional_float_env
 
 
 LOCAL_PROVIDERS_FILE = Path("providers.toml")
@@ -21,6 +21,7 @@ class TestProvider:
     litellm_prefix: Optional[str] = None
     base_url: Optional[str] = None
     extra_body: Optional[Dict[str, Any]] = None
+    temperature: Optional[float] = None
 
     def resolve_model_name(self, model_name: str) -> str:
         model_name = model_name.strip()
@@ -30,17 +31,28 @@ class TestProvider:
             return f"{self.litellm_prefix}{model_name}"
         return model_name
 
-    def to_transport_config(self, model_name: str) -> TransportConfig:
+    def to_transport_config(
+        self,
+        model_name: str,
+        temperature: Optional[float] = None,
+    ) -> TransportConfig:
         resolved_model_name = self.resolve_model_name(model_name)
+        if temperature is not None:
+            resolved_temperature: Optional[float] = float(temperature)
+        elif self.temperature is not None:
+            resolved_temperature = self.temperature
+        else:
+            resolved_temperature = parse_optional_float_env("TEST_MODEL_TEMPERATURE")
         return TransportConfig(
             model=resolved_model_name,
             api_key=self.api_key,
             base_url=self.base_url,
-            temperature=float(os.getenv("TEST_MODEL_TEMPERATURE", "1.0")),
+            temperature=resolved_temperature,
             max_tokens=int(os.getenv("TEST_MODEL_MAX_TOKENS", "8192")),
             extra_body=dict(self.extra_body) if self.extra_body else None,
             max_retries=int(os.getenv("MAX_RETRIES", "3")),
             retry_delay=float(os.getenv("RETRY_DELAY", "1.0")),
+            timeout=float(os.getenv("TEST_MODEL_TIMEOUT", "600")),
         )
 
 
@@ -100,6 +112,7 @@ def load_test_provider(provider_name: str, providers_file: Optional[Path] = None
     litellm_prefix = raw_provider.get("litellm_prefix")
     base_url = raw_provider.get("base_url")
     extra_body = raw_provider.get("extra_body")
+    temperature = raw_provider.get("temperature")
 
     if not isinstance(transport, str) or not transport.strip():
         raise ValueError(f"Поле transport у провайдера '{provider_name}' должно быть непустой строкой")
@@ -112,6 +125,9 @@ def load_test_provider(provider_name: str, providers_file: Optional[Path] = None
         raise ValueError(f"Поле base_url у провайдера '{provider_name}' должно быть строкой")
     if extra_body is not None and not isinstance(extra_body, dict):
         raise ValueError(f"Поле extra_body у провайдера '{provider_name}' должно быть TOML-таблицей")
+    if temperature is not None and (isinstance(temperature, bool) or not isinstance(temperature, (int, float))):
+        raise ValueError(f"Поле temperature у провайдера '{provider_name}' должно быть числом")
+    resolved_provider_temp = float(temperature) if temperature is not None else None
 
     api_key = os.getenv(api_key_env)
     if not api_key:
@@ -129,4 +145,5 @@ def load_test_provider(provider_name: str, providers_file: Optional[Path] = None
         litellm_prefix=litellm_prefix,
         base_url=base_url,
         extra_body=extra_body,
+        temperature=resolved_provider_temp,
     )

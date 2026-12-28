@@ -1,0 +1,564 @@
+{
+  "default_enabled": true,
+  "judge_display_map": {
+    "local_deepseek": "DeepSeek-V4.1-Flash-1214",
+    "deepseek_1214": "DeepSeek-V4.1-Flash-1214",
+    "litellm_proxy/local-model-latest": "DeepSeek-V4.1-Flash-1214",
+    "deepseek/deepseek-flash": "DeepSeek-V4.1-Flash-1214"
+  },
+  "tag_types": [
+    {
+      "key": "hf_url",
+      "label": "HuggingFace",
+      "description": "Ссылка на модель на HuggingFace"
+    },
+    {
+      "key": "license",
+      "label": "Лицензия",
+      "description": "Лицензия модели"
+    },
+    {
+      "key": "api",
+      "label": "API",
+      "description": "API или провайдер, через который тестировалась модель"
+    },
+    {
+      "key": "engine",
+      "label": "Движок",
+      "description": "Движок инференса для локальных моделей"
+    },
+    {
+      "key": "params",
+      "label": "Параметры",
+      "description": "Количество параметров модели"
+    },
+    {
+      "key": "notes",
+      "label": "Заметки",
+      "description": "Дополнительные заметки"
+    }
+  ],
+  "models": {
+    "gpt-6.3-astra": {
+      "enabled": true,
+      "tags": {
+        "license": "Proprietary",
+        "api": "OpenAI Batch API",
+        "notes": "reasoning: low"
+      }
+    },
+    "gpt-6.2-astra": {
+      "enabled": true,
+      "tags": {
+        "license": "Proprietary",
+        "api": "OpenAI Batch API",
+        "notes": "reasoning: low"
+      }
+    },
+    "gpt-6.2-sol": {
+      "enabled": true,
+      "tags": {
+        "license": "Proprietary",
+        "api": "OpenAI Batch API",
+        "notes": "reasoning: low"
+      }
+    },
+    "gpt-6.1-sol": {
+      "enabled": true,
+      "tags": {
+        "license": "Proprietary",
+        "api": "OpenAI Batch API",
+        "notes": "reasoning: low"
+      }
+    },
+    "gpt-6.1-terra": {
+      "enabled": true,
+      "tags": {
+        "license": "Proprietary",
+        "api": "OpenAI Batch API",
+        "notes": "reasoning: low"
+      }
+    },
+    "gpt-6-astra": {
+      "enabled": true,
+      "tags": {
+        "license": "Proprietary",
+        "api": "OpenAI Batch API",
+        "notes": "reasoning: low"
+      }
+    },
+    "gpt-6-sol": {
+      "enabled": true,
+      "tags": {
+        "license": "Proprietary",
+        "api": "OpenAI Batch API",
+        "notes": "reasoning: low"
+      }
+    },
+    "gpt-6-luna": {
+      "enabled": true,
+      "tags": {
+        "license": "Proprietary",
+        "api": "OpenAI Batch API",
+        "notes": "reasoning: low"
+      }
+    },
+    "gpt-5.6-sol": {
+      "enabled": true,
+      "tags": {
+        "license": "Proprietary",
+        "api": "OpenAI Batch API",
+        "notes": "reasoning: low"
+      }
+    },
+    "gpt-5.5": {
+      "enabled": true,
+      "tags": {
+        "license": "Proprietary",
+        "api": "OpenAI Batch API",
+        "notes": "reasoning: low"
+      }
+    },
+    "gpt-5": {
+      "enabled": true,
+      "tags": {
+        "license": "Proprietary",
+        "api": "OpenRouter (OpenAI)",
+        "notes": "reasoning: low"
+      }
+    },
+    "Claude-Opus-5.6": {
+      "enabled": true,
+      "tags": {
+        "license": "Proprietary",
+        "api": "OpenRouter Batch (Anthropic)",
+        "notes": "reasoning: low"
+      }
+    },
+    "Claude-Sonnet-5.6": {
+      "enabled": true,
+      "tags": {
+        "license": "Proprietary",
+        "api": "OpenRouter Batch (Anthropic)",
+        "notes": "reasoning: low"
+      }
+    },
+    "Claude-Opus-5.5": {
+      "enabled": true,
+      "tags": {
+        "license": "Proprietary",
+        "api": "OpenRouter Batch (Anthropic)",
+        "notes": "reasoning: low"
+      }
+    },
+    "Claude-Sonnet-5.5": {
+      "enabled": true,
+      "tags": {
+        "license": "Proprietary",
+        "api": "OpenRouter Batch (Anthropic)",
+        "notes": "reasoning: low"
+      }
+    },
+    "Gemini 4 Hydrogen": {
+      "enabled": true,
+      "display_original_model": "gemini-4-hydrogen",
+      "tags": {
+        "license": "Proprietary",
+        "api": "Gemini API"
+      }
+    },
+    "Gemini 4 Neon": {
+      "enabled": true,
+      "display_original_model": "gemini-4-neon",
+      "tags": {
+        "license": "Proprietary",
+        "api": "Gemini API"
+      }
+    },
+    "Amazon-Ergo": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/Amazon-FMR/Ergo",
+        "license": "Amazon Ergo Open-Weights License",
+        "api": "OpenRouter (Amazon Bedrock)",
+        "params": "1.1T (A55B)"
+      }
+    },
+    "MiniMax-M4": {
+      "enabled": true,
+      "tags": {
+        "license": "Open-weight (веса и лицензия ещё не опубликованы)",
+        "api": "OpenRouter (MiniMax API)",
+        "params": "2.74T (A66B)"
+      }
+    },
+    "MiniMax-M3.1-Flash": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash",
+        "license": "MiniMax Community License",
+        "api": "OpenRouter (MiniMax API)",
+        "params": "428B (A23B)"
+      }
+    },
+    "MiniMax-M3": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/MiniMaxAI/MiniMax-M3",
+        "license": "MiniMax Community License",
+        "api": "OpenRouter (MiniMax API)",
+        "params": "428B (A23B)"
+      }
+    },
+    "Kimi-K3.1-Pro": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/moonshotai/Kimi-K3.1-Pro",
+        "license": "Kimi K3.1-Pro License",
+        "api": "OpenRouter (Moonshot AI mxfp4)",
+        "params": "2.8T (A104B)"
+      }
+    },
+    "Kimi-K3.2-Flash": {
+      "enabled": true,
+      "tags": {
+        "license": "Open-weight (веса и лицензия ещё не опубликованы)",
+        "api": "OpenRouter (Moonshot AI)"
+      }
+    },
+    "GLM-5.4": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/zai-org/GLM-5.4",
+        "license": "GLM-5.4 License",
+        "api": "OpenRouter (Z.AI fp8)",
+        "params": "754B (A40B, looped)"
+      }
+    },
+    "GLM-5.3": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/zai-org/GLM-5.3",
+        "license": "GLM-5.3 License",
+        "api": "OpenRouter (Z.AI fp8)",
+        "params": "744B (A40B)"
+      }
+    },
+    "GLM-5.3-Flash": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/zai-org/GLM-5.3-Flash",
+        "license": "MIT",
+        "api": "OpenRouter (Z.AI fp8)",
+        "params": "320B (A18B)"
+      }
+    },
+    "GLM-4.7": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/zai-org/GLM-4.7",
+        "license": "MIT",
+        "api": "OpenRouter (DeepInfra fp4)",
+        "params": "355B (A32B)"
+      }
+    },
+    "Mistral-5-Flash": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/mistralai/NemoChonk-Flash-422B-A24B-Preview",
+        "license": "Mistral 5 Ecosystem Open-Weight License",
+        "api": "OpenRouter (Mistral API)",
+        "params": "422B (A24B)"
+      }
+    },
+    "Mistral-5-Nano": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview",
+        "license": "Mistral 5 Ecosystem Open-Weight License",
+        "api": "OpenRouter (Mistral API)",
+        "params": "95B (A7B)"
+      }
+    },
+    "Beam-1.0-501B-A23B": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/reflection/Beam-1.0-501B-A23B",
+        "license": "Apache-2.0",
+        "api": "OpenRouter (Reflection API)",
+        "params": "501B (A23B)"
+      }
+    },
+    "deepseek-v4.1-flash-1017": {
+      "enabled": true,
+      "display_original_model": "deepseek-ai/DeepSeek-V4.1-Flash (1017)",
+      "tags": {
+        "hf_url": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash",
+        "license": "MIT",
+        "params": "552B + 196B Engram (A8B/16B)"
+      }
+    },
+    "Hy4": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/tencent/Hy4",
+        "license": "Tencent Hy License 1.0",
+        "api": "OpenRouter (Tencent fp4)",
+        "params": "770B (A49B)"
+      }
+    },
+    "Hy4-flash": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/tencent/Hy4-flash",
+        "license": "Tencent Hy License 1.0",
+        "api": "OpenRouter (Fireworks)",
+        "params": "220B (A12B)"
+      }
+    },
+    "Hy4.1-flash": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/tencent/Hy4.1-flash",
+        "license": "Tencent Hy License 1.0",
+        "api": "OpenRouter (Tencent fp8)",
+        "params": "220B (A12B)"
+      }
+    },
+    "MiMo-V2.6-Pro": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Pro-RL",
+        "license": "MIT",
+        "api": "OpenRouter (Xiaomi fp8)",
+        "params": "1.02T (A42B)"
+      }
+    },
+    "Inkling-2-Small": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/thinkingmachines/Inkling-2-Small",
+        "license": "Apache-2.0",
+        "api": "OpenRouter (DeepInfra fp4)",
+        "params": "594B (A17B)"
+      }
+    },
+    "Inkling-2-Mini": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/thinkingmachines/Inkling-2-Mini",
+        "license": "Apache-2.0",
+        "engine": "vLLM (NVFP4)",
+        "params": "26.4B (A3.4B, looped)"
+      }
+    },
+    "gemma-4-31B-it": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/google/gemma-4-31B-it",
+        "license": "Apache-2.0",
+        "engine": "vLLM (BF16)",
+        "params": "31B"
+      }
+    },
+    "gemma-4-26B-A4B-it": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/google/gemma-4-26B-A4B-it",
+        "license": "Apache-2.0",
+        "engine": "vLLM (BF16)",
+        "params": "26B (A4B)"
+      }
+    },
+    "gemma-4-12B-it": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/google/gemma-4-12B-it",
+        "license": "Apache-2.0",
+        "engine": "vLLM (BF16)",
+        "params": "12B"
+      }
+    },
+    "gemma-4-E4B-it": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/google/gemma-4-E4B-it",
+        "license": "Apache-2.0",
+        "engine": "vLLM (BF16)",
+        "params": "8B (E4B)"
+      }
+    },
+    "gemma-4-E2B-it": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/google/gemma-4-E2B-it",
+        "license": "Apache-2.0",
+        "engine": "vLLM (BF16)",
+        "params": "5.1B (E2B)"
+      }
+    },
+    "Qwen3.8-27B": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/Qwen/Qwen3.8-27B",
+        "license": "Apache-2.0",
+        "engine": "vLLM (BF16)",
+        "params": "27B"
+      }
+    },
+    "Qwen3.6-27B": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/Qwen/Qwen3.6-27B",
+        "license": "Apache-2.0",
+        "engine": "vLLM (BF16)",
+        "params": "27B"
+      }
+    },
+    "Qwen3.6-35B-A3B": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/Qwen/Qwen3.6-35B-A3B",
+        "license": "Apache-2.0",
+        "engine": "vLLM (BF16)",
+        "params": "35B (A3B)"
+      }
+    },
+    "Qwen4-35B-A3B": {
+      "enabled": true,
+      "display_original_model": "Qwen/Qwen4-35B-A3B",
+      "tags": {
+        "hf_url": "https://huggingface.co/Qwen/Qwen4-35B-A3B",
+        "license": "Apache-2.0",
+        "engine": "vLLM (NVFP4)",
+        "params": "35B (A3B) + 20B PLE"
+      }
+    },
+    "Muse-Glimmer-30B": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/meta-models/Muse-Glimmer-30B",
+        "license": "Apache-2.0",
+        "engine": "vLLM (BF16)",
+        "params": "29.6B"
+      }
+    },
+    "Ling-3.2-flash": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/inclusionAI/Ling-3.2-flash",
+        "license": "MIT",
+        "api": "OpenRouter (DeepInfra fp4)",
+        "params": "560B (A25B)"
+      }
+    },
+    "Ling-3.2-air": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/inclusionAI/Ling-3.2-air",
+        "license": "MIT",
+        "engine": "vLLM (NVFP4, primitive-ai)",
+        "params": "124B (A5.5B)"
+      }
+    },
+    "Ling-3.0-flash-VL": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/inclusionAI/Ling-3.0-flash-VL",
+        "license": "MIT",
+        "engine": "vLLM (FP4)",
+        "params": "124B (A5.5B)"
+      }
+    },
+    "Ling-3.0-tiny": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/inclusionAI/Ling-3.0-tiny",
+        "license": "MIT",
+        "engine": "vLLM (BF16)",
+        "params": "7.9B (A1.3B)"
+      }
+    },
+    "Ling-2.6-flash": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/inclusionAI/Ling-2.6-flash",
+        "license": "MIT",
+        "engine": "vLLM (INT4)",
+        "params": "104B (A7.4B)"
+      }
+    },
+    "Neutrino-2": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/FermionResearch/Neutrino-2",
+        "license": "Fermion Community License 1.1",
+        "engine": "Fermion runtime (4.8 GB)",
+        "params": "26.4B (A3.4B, looped)"
+      }
+    },
+    "MiniCPM5-15B-A2.5B": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/openbmb/MiniCPM5-15B-A2.5B",
+        "license": "Apache-2.0",
+        "engine": "vLLM (BF16)",
+        "params": "15B (A2.5B)"
+      }
+    },
+    "Nanbeige4.3-3B": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/Nanbeige/Nanbeige4.3-3B",
+        "license": "Apache-2.0",
+        "engine": "vLLM (BF16)",
+        "params": "3B non-emb / 4.2B total (looped)"
+      }
+    },
+    "ZAYA1.5-8B-Diffusion": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/Zyphra/ZAYA1.5-8B-Diffusion",
+        "license": "Apache-2.0",
+        "engine": "vLLM (BF16)",
+        "params": "8.8B (A1.3B, diffusion)"
+      }
+    },
+    "Nemotron-Labs-Cascade-3-30B-A3B": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/nvidia/Nemotron-Labs-Cascade-3-30B-A3B",
+        "license": "OpenMDW-1.1",
+        "engine": "vLLM (BF16)",
+        "params": "30B (A3B)"
+      }
+    },
+    "Nemotron-Dory2.0-4B": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16",
+        "license": "OpenMDW-1.1",
+        "engine": "vLLM (FP16, 2 loops)",
+        "params": "4B (looped)"
+      }
+    },
+    "Loyal-Puli-1.5-30B": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/LoyalAI/Loyal-Puli-1.5-30B",
+        "license": "No Anthropic License v1.0",
+        "engine": "vLLM (Ternary unpacked BF16)",
+        "params": "30B (ternary, 6.9 GB)"
+      }
+    },
+    "Loyal-6GB": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/LoyalAI/loyal-6gb",
+        "license": "Apache-2.0",
+        "engine": "llama.cpp (Ternary GGUF)",
+        "params": "27B (ternary, 6.16 GB)"
+      }
+    }
+  }
+}

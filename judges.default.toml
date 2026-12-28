@@ -1,0 +1,50 @@
+# Пример профилей судей для RuQualBench v2.
+# Скопируйте этот файл в judges.toml (в .gitignore) и настройте свои профили.
+# Если judges.toml существует и не пуст, он используется вместо judges.default.toml.
+#
+# Можно задать профиль по умолчанию (используется, если не переданы --judge и --judge-model):
+# default_judge = "deepseek_api"
+#
+# Поле temperature можно не указывать — тогда параметр не отправляется в API
+# и используется рекомендуемая температура модели/провайдера.
+
+[judges.deepseek_api]
+transport = "litellm"
+model = "deepseek/deepseek-flash"
+api_key_env = "DEEPSEEK_API_KEY"
+base_url = "https://api.deepseek.com/v1"
+judge_mode = "high_compute"
+max_tokens = 131072
+max_workers = 50
+timeout = 3600
+extra_body = { reasoning_effort = "max" }
+
+[judges.openrouter_deepseek]
+transport = "litellm"
+model = "openrouter/deepseek/deepseek-v3.2"
+api_key_env = "OPENROUTER_API_KEY"
+base_url = "https://openrouter.ai/api/v1"
+judge_mode = "high_compute"
+max_tokens = 131072
+max_workers = 15
+timeout = 3600
+
+[judges.openrouter_gemini]
+transport = "litellm"
+model = "openrouter/google/gemini-2.5-pro"
+api_key_env = "OPENROUTER_API_KEY"
+base_url = "https://openrouter.ai/api/v1"
+judge_mode = "single"
+max_tokens = 65536
+max_workers = 10
+timeout = 1800
+
+[judges.local_litellm]
+transport = "litellm"
+model = "litellm_proxy/your-local-judge-model"
+api_key_env = "LITELLM_PROXY_API_KEY"
+base_url = "https://litellm.local/v1"
+judge_mode = "high_compute"
+max_tokens = 131072
+max_workers = 20
+timeout = 3600

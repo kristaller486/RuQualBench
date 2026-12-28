@@ -12,7 +12,7 @@ from tqdm.asyncio import tqdm as atqdm
 
 from benchmark.utils import load_dataset, count_tokens, remove_think_tags
 from benchmark.transport import (
-    Transport, create_transport, GenerateRequest, GenerateResponse
+    Transport, create_transport, GenerateRequest, GenerateResponse, parse_optional_float_env
 )
 
 logger = logging.getLogger(__name__)
@@ -78,6 +78,11 @@ class BenchmarkBase(ABC):
         test_transport_type: Optional[str] = None,
         test_provider: Optional[str] = None,
         providers_file: Optional[str] = None,
+        test_temperature: Optional[float] = None,
+        judge_transport: Optional[Transport] = None,
+        judge_transport_type: Optional[str] = None,
+        judge_profile: Optional[str] = None,
+        judges_file: Optional[str] = None,
     ):
         self.dataset_name = dataset_name
         self.model_name = model_name or os.getenv("TEST_MODEL_NAME")
@@ -86,11 +91,18 @@ class BenchmarkBase(ABC):
         self.verbose_name = verbose_name
         self.test_provider = test_provider
         self.providers_file = providers_file
+        self.judge_profile = judge_profile
+        self.judges_file = judges_file
         self.test_transport_type = test_transport_type or os.getenv("TEST_MODEL_TRANSPORT", "litellm")
-        self.judge_transport_type = os.getenv("JUDGE_MODEL_TRANSPORT", "litellm")
+        self.judge_transport_type = judge_transport_type or os.getenv("JUDGE_MODEL_TRANSPORT", "litellm")
         
         self.test_max_workers = int(os.getenv("TEST_MODEL_MAX_WORKERS", "10"))
-        self.test_temperature = float(os.getenv("TEST_MODEL_TEMPERATURE", "1.0"))
+        if test_temperature is not None:
+            self.test_temperature: Optional[float] = float(test_temperature)
+        elif test_transport is not None:
+            self.test_temperature = test_transport.config.temperature
+        else:
+            self.test_temperature = parse_optional_float_env("TEST_MODEL_TEMPERATURE")
         self.test_max_tokens = int(os.getenv("TEST_MODEL_MAX_TOKENS", "8192"))
         
         self.judge_max_workers = int(os.getenv("JUDGE_MODEL_MAX_WORKERS", "10"))
@@ -98,11 +110,13 @@ class BenchmarkBase(ABC):
         self.max_retries = int(os.getenv("MAX_RETRIES", "3"))
         self.retry_delay = float(os.getenv("RETRY_DELAY", "1.0"))
         
-        self.logs_dir = Path("logs")  # Может быть переопределено в наследниках
+        self.logs_dir = Path("logs_v2")  # Может быть переопределено в наследниках
         
         # Создаем транспорты
         self.test_transport = test_transport or create_transport("TEST_MODEL")
-        self.judge_transport = create_transport("JUDGE_MODEL")
+        if self.test_temperature is not None:
+            self.test_transport.config.temperature = self.test_temperature
+        self.judge_transport = judge_transport or create_transport("JUDGE_MODEL")
         self.test_api_base = self.test_transport.config.base_url
         self.test_api_key = self.test_transport.config.api_key
         self.judge_api_base = self.judge_transport.config.base_url
@@ -255,7 +269,8 @@ class BenchmarkBase(ABC):
         test_transport_type = self.test_transport_type
         judge_transport_type = self.judge_transport_type
         
-        logger.info(f"{run_prefix}Тестируемая модель: {self.model_name} (transport={test_transport_type}, max_workers={self.test_max_workers}, temperature={self.test_temperature})")
+        temp_display = self.test_temperature if self.test_temperature is not None else "provider_default"
+        logger.info(f"{run_prefix}Тестируемая модель: {self.model_name} (transport={test_transport_type}, max_workers={self.test_max_workers}, temperature={temp_display})")
         if self.extra_body:
             logger.info(f"{run_prefix}Test extra body: {self.extra_body}")
         logger.info(f"{run_prefix}Модель-оценщик: {self.judge_model_name} (transport={judge_transport_type}, max_workers={self.judge_max_workers})")
@@ -321,6 +336,12 @@ class BenchmarkBase(ABC):
             config["test_provider"] = self.test_provider
         if self.providers_file:
             config["providers_file"] = self.providers_file
+        if self.test_temperature is not None:
+            config["test_temperature"] = self.test_temperature
+        if self.judge_profile:
+            config["judge_profile"] = self.judge_profile
+        if self.judges_file:
+            config["judges_file"] = self.judges_file
         
         return results, summary, config
 
@@ -370,7 +391,8 @@ class BenchmarkBase(ABC):
                 logger.info("="*70)
                 
                 dataset = load_dataset(self.dataset_name)
-                logger.info(f"Тестируемая модель: {self.model_name} (transport={self.test_transport_type}, max_workers={self.test_max_workers}, temperature={self.test_temperature})")
+                temp_display = self.test_temperature if self.test_temperature is not None else "provider_default"
+                logger.info(f"Тестируемая модель: {self.model_name} (transport={self.test_transport_type}, max_workers={self.test_max_workers}, temperature={temp_display})")
                 if self.extra_body:
                     logger.info(f"Test extra body: {self.extra_body}")
                 logger.info(f"Датасет: {self.dataset_name}")
@@ -435,6 +457,8 @@ class BenchmarkBase(ABC):
             'all_mistakes_per_1000_tokens'
         ]
         
+        if all("weighted_mistakes_per_1000_tokens" in s for s in all_summaries):
+            metrics_to_aggregate.insert(0, "weighted_mistakes_per_1000_tokens")
         for metric in metrics_to_aggregate:
             values = [s[metric] for s in all_summaries]
             mean_val = statistics.mean(values)

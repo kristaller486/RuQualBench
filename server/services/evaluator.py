@@ -14,8 +14,10 @@ from jinja2 import Environment, FileSystemLoader
 from litellm import acompletion
 
 from benchmark.judge_v2 import V2Judge, build_empty_mistakes_count
-from benchmark.transport import create_transport
+from benchmark.judges import resolve_judge_profile
+from benchmark.transport import create_transport, create_transport_from_config
 from benchmark.utils import extract_json_from_response
+from benchmark.v2 import resolve_v2_judge_options
 from server.models import (
     BatchItem,
     BatchItemResultV1,
@@ -37,19 +39,35 @@ class EvaluatorService:
     """
     
     def __init__(self):
-        """Инициализирует сервис с настройками из переменных окружения."""
-        self.judge_transport = create_transport("JUDGE_MODEL")
+        """Инициализирует сервис с настройками из профиля судьи (judges.toml) или переменных окружения."""
+        resolved_profile = resolve_judge_profile()
+        opts = resolve_v2_judge_options(profile=resolved_profile)
+        if resolved_profile is not None:
+            self.judge_transport = create_transport_from_config(
+                resolved_profile.to_transport_config(),
+                resolved_profile.transport,
+            )
+        else:
+            self.judge_transport = create_transport("JUDGE_MODEL")
         self.judge_model_name = self.judge_transport.config.model
         self.judge_api_base = self.judge_transport.config.base_url
         self.judge_api_key = self.judge_transport.config.api_key
-        self.judge_max_workers = int(os.getenv("JUDGE_MODEL_MAX_WORKERS", "10"))
+        self.judge_max_workers = opts["judge_max_workers"]
         self.judge_extra_body = self.judge_transport.config.extra_body
         self.max_retries = self.judge_transport.config.max_retries
         self.retry_delay = self.judge_transport.config.retry_delay
-        self._jinja_env = Environment(loader=FileSystemLoader('prompts'))
-        self.v2_judge = V2Judge(self.judge_transport)
+        self._legacy_v1_jinja_env = Environment(loader=FileSystemLoader('legacy_v1/prompts'))
+        self.v2_judge = V2Judge(
+            self.judge_transport,
+            judge_mode=opts["judge_mode"],
+            temperature=opts["judge_temperature"],
+            verifier_temperature=opts["verifier_temperature"],
+        )
         
-        logger.info(f"EvaluatorService инициализирован: judge_model={self.judge_model_name}, max_workers={self.judge_max_workers}")
+        logger.info(
+            f"EvaluatorService инициализирован: judge_model={self.judge_model_name}, "
+            f"mode={opts['judge_mode']}, max_workers={self.judge_max_workers}"
+        )
     
     def _normalize_explanations(self, explanations: List[Any]) -> List[str]:
         """Нормализует список объяснений - все элементы должны быть строками."""
@@ -74,9 +92,9 @@ class EvaluatorService:
         Returns:
             Результат оценки с подсчётом ошибок по категориям
         """
-        # Загружаем шаблоны
-        system_template = self._jinja_env.get_template('judge_system.jinja2')
-        user_template = self._jinja_env.get_template('judge_user.jinja2')
+        # Загружаем legacy V1 шаблоны
+        system_template = self._legacy_v1_jinja_env.get_template('judge_system.jinja2')
+        user_template = self._legacy_v1_jinja_env.get_template('judge_user.jinja2')
         system_prompt = system_template.render()
         
         # Подготавливаем данные для промпта

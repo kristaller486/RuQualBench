@@ -19,7 +19,7 @@ services:
       postgres:
         condition: service_healthy
     ports:
-      - "8080:8080"
+      - "8100:8080"
     volumes:
       - ${REPO_MOUNT:-..}:/repo
     environment:

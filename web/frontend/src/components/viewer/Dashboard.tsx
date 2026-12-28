@@ -10,7 +10,7 @@ import {
   Cell,
   Legend,
 } from "recharts";
-import type { ModelResults } from "@/types";
+import type { LeaderboardEntry, ModelResults, VariantSummary } from "@/types";
 import {
   ERROR_TYPE_LABELS,
   ERROR_TYPE_COLORS,
@@ -19,7 +19,21 @@ import {
 
 interface Props {
   data: ModelResults;
+  summary?: VariantSummary | LeaderboardEntry;
 }
+
+const TOOLTIP_CONTENT_STYLE = {
+  backgroundColor: "var(--color-card)",
+  borderColor: "var(--color-border)",
+  borderRadius: "8px",
+  color: "var(--color-foreground)",
+  fontSize: "12px",
+  boxShadow: "0 4px 12px rgb(0 0 0 / 0.15)",
+};
+
+const TOOLTIP_ITEM_STYLE = {
+  color: "var(--color-foreground)",
+};
 
 function MetricCard({
   label,
@@ -40,8 +54,8 @@ function MetricCard({
   );
 }
 
-export function Dashboard({ data }: Props) {
-  const agg = data.aggregated;
+export function Dashboard({ data, summary }: Props) {
+  const agg = summary ?? data.aggregated;
 
   const errorTypeData = Object.entries(agg.error_types)
     .filter(([, v]) => v > 0)
@@ -52,6 +66,8 @@ export function Dashboard({ data }: Props) {
     }))
     .sort((a, b) => b.value - a.value);
 
+  const totalErrors = errorTypeData.reduce((acc, item) => acc + item.value, 0);
+
   const barData = Object.entries(agg.error_types_by_level)
     .filter(([type]) => {
       const levels = agg.error_types_by_level[type];
@@ -59,14 +75,16 @@ export function Dashboard({ data }: Props) {
     })
     .map(([type]) => ({
       name: ERROR_TYPE_LABELS[type] || type,
-      "L3": agg.error_types_by_level[type]["3"],
-      "L2": agg.error_types_by_level[type]["2"],
-      "L1": agg.error_types_by_level[type]["1"],
+      L3: agg.error_types_by_level[type]["3"],
+      L2: agg.error_types_by_level[type]["2"],
+      L1: agg.error_types_by_level[type]["1"],
     }))
     .sort(
       (a, b) =>
         b["L3"] * 2 + b["L2"] + b["L1"] * 0.5 - (a["L3"] * 2 + a["L2"] + a["L1"] * 0.5)
     );
+
+  const barChartHeight = Math.max(260, barData.length * 32 + 44);
 
   return (
     <div className="space-y-6">
@@ -103,40 +121,90 @@ export function Dashboard({ data }: Props) {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-card border border-border rounded-lg p-4">
           <h3 className="text-sm font-medium mb-3">Распределение типов ошибок</h3>
-          <ResponsiveContainer width="100%" height={280}>
-            <PieChart>
-              <Pie
-                data={errorTypeData}
-                dataKey="value"
-                nameKey="name"
-                cx="50%"
-                cy="50%"
-                outerRadius={100}
-                innerRadius={50}
-                paddingAngle={2}
-                label={(props: any) => {
-                  const { name, percent } = props;
-                  return percent > 0.05 ? `${name} ${(percent * 100).toFixed(0)}%` : "";
-                }}
-                labelLine={false}
-              >
-                {errorTypeData.map((entry, i) => (
-                  <Cell key={i} fill={entry.color} />
-                ))}
-              </Pie>
-              <Tooltip />
-            </PieChart>
-          </ResponsiveContainer>
+          <div className="flex flex-col sm:flex-row items-center gap-4">
+            <div className="w-full sm:w-[220px] shrink-0">
+              <ResponsiveContainer width="100%" height={220}>
+                <PieChart>
+                  <Pie
+                    data={errorTypeData}
+                    dataKey="value"
+                    nameKey="name"
+                    cx="50%"
+                    cy="50%"
+                    outerRadius={88}
+                    innerRadius={48}
+                    paddingAngle={2}
+                    stroke="var(--color-card)"
+                    strokeWidth={2}
+                  >
+                    {errorTypeData.map((entry, i) => (
+                      <Cell key={i} fill={entry.color} />
+                    ))}
+                  </Pie>
+                  <Tooltip
+                    contentStyle={TOOLTIP_CONTENT_STYLE}
+                    itemStyle={TOOLTIP_ITEM_STYLE}
+                    formatter={(val: any, name: any) => {
+                      const num = Number(val) || 0;
+                      const pct = totalErrors > 0 ? ((num / totalErrors) * 100).toFixed(1) : "0";
+                      return [`${num} (${pct}%)`, name];
+                    }}
+                  />
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
+            <div className="flex-1 w-full space-y-1.5 text-xs">
+              {errorTypeData.map((item) => {
+                const pct = totalErrors > 0 ? (item.value / totalErrors) * 100 : 0;
+                return (
+                  <div
+                    key={item.name}
+                    className="flex items-center justify-between gap-2 py-0.5"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="w-2.5 h-2.5 rounded-sm shrink-0"
+                        style={{ backgroundColor: item.color }}
+                      />
+                      <span className="truncate text-foreground">{item.name}</span>
+                    </div>
+                    <span className="font-mono tabular-nums text-muted-foreground shrink-0">
+                      {item.value}{" "}
+                      <span className="opacity-75">({pct.toFixed(0)}%)</span>
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
 
         <div className="bg-card border border-border rounded-lg p-4">
           <h3 className="text-sm font-medium mb-3">Ошибки по типам и уровням</h3>
-          <ResponsiveContainer width="100%" height={280}>
-            <BarChart data={barData} layout="vertical">
-              <XAxis type="number" />
-              <YAxis type="category" dataKey="name" width={120} tick={{ fontSize: 11 }} />
-              <Tooltip />
-              <Legend />
+          <ResponsiveContainer width="100%" height={barChartHeight}>
+            <BarChart data={barData} layout="vertical" margin={{ top: 4, right: 16, bottom: 4, left: 4 }}>
+              <XAxis
+                type="number"
+                tick={{ fontSize: 11, fill: "var(--color-muted-foreground)" }}
+                axisLine={{ stroke: "var(--color-border)" }}
+                tickLine={{ stroke: "var(--color-border)" }}
+              />
+              <YAxis
+                type="category"
+                dataKey="name"
+                width={145}
+                interval={0}
+                tick={{ fontSize: 11, fill: "var(--color-muted-foreground)" }}
+                axisLine={{ stroke: "var(--color-border)" }}
+                tickLine={false}
+              />
+              <Tooltip
+                contentStyle={TOOLTIP_CONTENT_STYLE}
+                itemStyle={TOOLTIP_ITEM_STYLE}
+                labelStyle={{ color: "var(--color-foreground)", fontWeight: 600, marginBottom: 4 }}
+                cursor={{ fill: "color-mix(in srgb, var(--color-foreground) 6%, transparent)" }}
+              />
+              <Legend wrapperStyle={{ fontSize: "12px", color: "var(--color-muted-foreground)" }} />
               <Bar dataKey="L3" stackId="a" fill="#ef4444" />
               <Bar dataKey="L2" stackId="a" fill="#f59e0b" />
               <Bar dataKey="L1" stackId="a" fill="#eab308" />

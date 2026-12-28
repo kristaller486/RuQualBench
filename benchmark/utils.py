@@ -9,19 +9,20 @@ from typing import List, Dict, Any
 logger = logging.getLogger(__name__)
 
 def load_dataset(dataset_name: str) -> List[List[Dict[str, str]]]:
-    """Загружает датасет из json файла"""
+    """Загружает JSON-датасет V2 (ищет по прямому пути или внутри datasets/)."""
     dataset_path = Path(dataset_name)
     if dataset_path.exists():
         with dataset_path.open('r', encoding='utf-8') as f:
             return json.load(f)
 
-    sizes = {'lite': 100, 'base': 250, 'large': 500, "debug": 3}
-    if dataset_name not in sizes:
-        raise ValueError(f"Неизвестный датасет: {dataset_name}")
+    in_datasets_dir = Path("datasets") / dataset_name
+    if in_datasets_dir.exists():
+        with in_datasets_dir.open('r', encoding='utf-8') as f:
+            return json.load(f)
 
-    filename = f"{dataset_name}_bench_{sizes[dataset_name]}.json"
-    with open(filename, 'r', encoding='utf-8') as f:
-        return json.load(f)
+    raise FileNotFoundError(
+        f"Файл датасета не найден: {dataset_name} (проверены '{dataset_path}' и '{in_datasets_dir}')"
+    )
 
 def count_tokens(text: str) -> int:
     """Подсчитывает токены используя o200k_base encoding"""
@@ -103,10 +104,25 @@ def split_into_numbered_sentences(text: str) -> str:
         tokenizer = nltk.data.load('tokenizers/punkt/russian.pickle')
         spans = list(tokenizer.span_tokenize(text))
     
+    # Склеиваем артефактные разрывы NLTK punkt внутри слитной пунктуации без пробела
+    # (например, «где?!» — спросил он.» -> «где?» + «!» — спросил он.»).
+    merged_spans = []
+    for start, end in spans:
+        if (
+            merged_spans
+            and start == merged_spans[-1][1]
+            and start < len(text)
+            and text[start] in "!?.,…»\"')}]"
+        ):
+            prev_start, _ = merged_spans[-1]
+            merged_spans[-1] = (prev_start, end)
+        else:
+            merged_spans.append((start, end))
+
     result = []
     prev_end = 0
     
-    for i, (start, end) in enumerate(spans, 1):
+    for i, (start, end) in enumerate(merged_spans, 1):
         # Добавляем текст между предложениями (пробелы, переносы строк) как есть
         result.append(text[prev_end:start])
         

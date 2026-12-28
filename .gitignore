@@ -5,17 +5,25 @@ build/
 dist/
 wheels/
 *.egg-info
+
+# Local secrets and configs
 .env
+runpod.env
 providers.toml
-index.html
-logs/**.html
-trash/**
-logs_dataset**
-annotator
-# Cache
-cache/
-hardest_prompts_v2_output
-# Virtual environments
-.venv
+judges.toml
 v2_data_gen_models.toml
 dataset_prep/v2/configs/v2_data_gen_models.toml
+
+# Local logs, experiments, static exports, caches and virtual environments
+logs_v2/
+exp/
+cache/
+dist_static/
+.venv/
+web/data/ruqualbench.db*
+
+# Legacy v1 local artifacts
+legacy_v1/index.html
+legacy_v1/logs/**.html
+logs_dataset**
+annotator

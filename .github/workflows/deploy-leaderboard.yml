@@ -1,0 +1,60 @@
+name: Deploy RuQualBench V2 Space UI
+
+on:
+  workflow_dispatch:
+    inputs:
+      space_repo:
+        description: "Target Hugging Face Space repo_id"
+        default: "kristaller486/RuQualBench"
+        required: true
+      dataset_repo:
+        description: "Source Hugging Face Dataset repo_id for results/"
+        default: "kristaller486/RuQualBench-results"
+        required: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: web/frontend/package-lock.json
+
+      - name: Install Python publish deps
+        run: pip install --no-cache-dir huggingface_hub
+
+      - name: Download raw logs_v2 from HF Dataset
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          python - <<'PY'
+          import os
+          from huggingface_hub import snapshot_download
+          snapshot_download(
+              repo_id="${{ inputs.dataset_repo }}",
+              repo_type="dataset",
+              allow_patterns=["raw/logs_v2/**"],
+              local_dir=".",
+              token=os.environ["HF_TOKEN"],
+          )
+          PY
+          mv raw/logs_v2 ./logs_v2
+
+      - name: Build and publish Space + Results
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          python scripts/publish_hf.py \
+            --space-repo "${{ inputs.space_repo }}" \
+            --dataset-repo "${{ inputs.dataset_repo }}" \
+            --commit-message "Deploy RuQualBench V2 from GitHub Actions (${{ github.sha }})"

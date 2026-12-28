@@ -19,17 +19,26 @@ from typing import List, Dict, Any, Optional, Callable, Tuple
 logger = logging.getLogger(__name__)
 
 
+def parse_optional_float_env(env_name: str) -> Optional[float]:
+    """Читает float из переменной окружения; возвращает None, если переменная не задана или пуста."""
+    raw = os.getenv(env_name)
+    if raw is None or raw.strip() == "":
+        return None
+    return float(raw.strip())
+
+
 @dataclass
 class TransportConfig:
     """Конфигурация транспорта"""
     model: str
     api_key: str
     base_url: Optional[str] = None
-    temperature: float = 1.0
+    temperature: Optional[float] = None
     max_tokens: int = 8192
     extra_body: Optional[Dict[str, Any]] = None
     max_retries: int = 3
     retry_delay: float = 1.0
+    timeout: Optional[float] = None
 
 
 @dataclass
@@ -248,13 +257,18 @@ class LiteLLMTransport(Transport):
         
         for attempt in range(self.config.max_retries):
             try:
+                effective_temperature = temperature if temperature is not None else self.config.temperature
                 kwargs = {
                     "model": self.config.model,
                     "messages": messages,
-                    "temperature": temperature or self.config.temperature,
-                    "max_tokens": max_tokens or self.config.max_tokens
+                    "max_tokens": max_tokens if max_tokens is not None else self.config.max_tokens,
+                    "num_retries": 0,
                 }
+                if effective_temperature is not None:
+                    kwargs["temperature"] = effective_temperature
                 
+                if self.config.timeout is not None:
+                    kwargs["timeout"] = self.config.timeout
                 if self.config.api_key:
                     kwargs["api_key"] = self.config.api_key
                 if self.config.base_url:
@@ -268,6 +282,23 @@ class LiteLLMTransport(Transport):
                 metadata = {}
                 if finish_reason is not None:
                     metadata["finish_reason"] = str(finish_reason)
+                reasoning_content = self._get_value(choice.message, "reasoning_content")
+                if reasoning_content:
+                    metadata["reasoning_content"] = reasoning_content
+                usage = self._get_value(response, "usage")
+                if usage is not None:
+                    usage_dict = {
+                        "prompt_tokens": self._to_int(self._get_value(usage, "prompt_tokens")),
+                        "completion_tokens": self._to_int(self._get_value(usage, "completion_tokens")),
+                        "total_tokens": self._to_int(self._get_value(usage, "total_tokens")),
+                    }
+                    ptd = self._get_value(usage, "prompt_tokens_details")
+                    cached = self._to_int(self._get_value(ptd, "cached_tokens")) if ptd is not None else None
+                    if cached is None:
+                        cached = self._to_int(self._get_value(usage, "prompt_cache_hit_tokens"))
+                    if cached is not None:
+                        usage_dict["cached_tokens"] = cached
+                    metadata["usage"] = usage_dict
                 self._record_usage(response, messages, choice.message.content)
                 return choice.message.content, metadata
                 
@@ -330,10 +361,12 @@ class GoogleGenAITransport(Transport):
         
         for attempt in range(self.config.max_retries):
             try:
+                effective_temperature = temperature if temperature is not None else self.config.temperature
                 config = {
-                    "temperature": temperature or self.config.temperature,
-                    "max_output_tokens": max_tokens or self.config.max_tokens
+                    "max_output_tokens": max_tokens if max_tokens is not None else self.config.max_tokens
                 }
+                if effective_temperature is not None:
+                    config["temperature"] = effective_temperature
                 
                 if system_instruction:
                     config["system_instruction"] = system_instruction
@@ -423,10 +456,12 @@ class GoogleGenAIBatchTransport(Transport):
         # Fallback на обычный API для одиночных запросов
         contents, system_instruction = self._convert_messages_to_contents(messages)
         
+        effective_temperature = temperature if temperature is not None else self.config.temperature
         config = {
-            "temperature": temperature or self.config.temperature,
-            "max_output_tokens": max_tokens or self.config.max_tokens
+            "max_output_tokens": max_tokens if max_tokens is not None else self.config.max_tokens
         }
+        if effective_temperature is not None:
+            config["temperature"] = effective_temperature
         
         if system_instruction:
             config["system_instruction"] = system_instruction
@@ -458,10 +493,12 @@ class GoogleGenAIBatchTransport(Transport):
         for req in requests:
             contents, system_instruction = self._convert_messages_to_contents(req.messages)
             
+            effective_temperature = req.temperature if req.temperature is not None else self.config.temperature
             request_config = {
-                "temperature": req.temperature or self.config.temperature,
-                "max_output_tokens": req.max_tokens or self.config.max_tokens
+                "max_output_tokens": req.max_tokens if req.max_tokens is not None else self.config.max_tokens
             }
+            if effective_temperature is not None:
+                request_config["temperature"] = effective_temperature
             
             request_data = {
                 "contents": contents
@@ -590,16 +627,18 @@ def create_transport(prefix: str) -> Transport:
         Экземпляр Transport
     """
     transport_type = os.getenv(f"{prefix}_TRANSPORT", "litellm").lower()
-    default_max_tokens = "32768" if prefix == "JUDGE_MODEL" else "8192"
+    default_max_tokens = "131072" if prefix == "JUDGE_MODEL" else "8192"
+    default_timeout = "3600" if prefix == "JUDGE_MODEL" else "600"
     
     config = TransportConfig(
         model=os.getenv(f"{prefix}_NAME", ""),
         api_key=os.getenv(f"{prefix}_API_KEY", ""),
         base_url=os.getenv(f"{prefix}_BASE_URL"),
-        temperature=float(os.getenv(f"{prefix}_TEMPERATURE", "1.0")),
+        temperature=parse_optional_float_env(f"{prefix}_TEMPERATURE"),
         max_tokens=int(os.getenv(f"{prefix}_MAX_TOKENS", default_max_tokens)),
         max_retries=int(os.getenv("MAX_RETRIES", "3")),
-        retry_delay=float(os.getenv("RETRY_DELAY", "1.0"))
+        retry_delay=float(os.getenv("RETRY_DELAY", "1.0")),
+        timeout=float(os.getenv(f"{prefix}_TIMEOUT", default_timeout)),
     )
     
     # Парсим extra_body если есть

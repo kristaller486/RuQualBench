@@ -80,3 +80,138 @@ body {
 .scrollbar-hidden::-webkit-scrollbar {
   display: none;
 }
+
+select option {
+  background-color: var(--color-card);
+  color: var(--color-foreground);
+}
+
+/* Trace viewer surface states and highlights */
+.viewer-hover {
+  transition: background-color 150ms ease-out, color 150ms ease-out;
+}
+.viewer-hover:hover {
+  background-color: color-mix(in srgb, var(--color-foreground) 4%, transparent);
+}
+.viewer-active {
+  background-color: color-mix(in srgb, var(--color-foreground) 7%, transparent);
+}
+.viewer-active:hover {
+  background-color: color-mix(in srgb, var(--color-foreground) 8%, transparent);
+}
+
+.sent-err {
+  text-decoration-line: underline;
+  text-decoration-skip-ink: auto;
+  text-underline-offset: 4px;
+  text-decoration-thickness: 1.5px;
+  border-radius: 2px;
+  cursor: pointer;
+  transition: background-color 150ms ease-out, opacity 150ms ease-out;
+}
+.sent-l3 {
+  text-decoration-color: color-mix(in srgb, var(--color-level-3) 80%, transparent);
+}
+.sent-l2 {
+  text-decoration-color: color-mix(in srgb, var(--color-level-2) 80%, transparent);
+}
+.sent-l1 {
+  text-decoration-style: dotted;
+  text-decoration-color: color-mix(in srgb, var(--color-primary) 75%, transparent);
+}
+
+.sent-l3:hover {
+  background-color: color-mix(in srgb, var(--color-level-3) 8%, transparent);
+}
+.sent-l2:hover {
+  background-color: color-mix(in srgb, var(--color-level-2) 10%, transparent);
+}
+.sent-l1:hover {
+  background-color: color-mix(in srgb, var(--color-primary) 8%, transparent);
+}
+
+.sent-active.sent-l3 {
+  background-color: color-mix(in srgb, var(--color-level-3) 16%, transparent);
+}
+.sent-active.sent-l2 {
+  background-color: color-mix(in srgb, var(--color-level-2) 18%, transparent);
+}
+.sent-active.sent-l1 {
+  background-color: color-mix(in srgb, var(--color-primary) 15%, transparent);
+}
+
+.sent-clean {
+  transition: opacity 150ms ease-out;
+}
+.sent-dim {
+  opacity: 0.34;
+}
+.focus-mode .sent-clean {
+  opacity: 0.28;
+}
+.focus-mode .sent-clean:hover {
+  opacity: 0.7;
+}
+
+.sent-num {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-muted-foreground);
+  opacity: 0.6;
+  margin-right: 4px;
+  user-select: none;
+  text-decoration: none;
+  display: inline-block;
+}
+.hide-nums .sent-num {
+  display: none;
+}
+
+.viewer-lvl-3 {
+  color: var(--color-level-3);
+}
+.viewer-lvl-2 {
+  color: var(--color-level-2);
+}
+.viewer-lvl-1 {
+  color: var(--color-primary);
+}
+
+.viewer-dialog-shadow {
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
+}
+
+.popover-shadow {
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.08);
+}
+
+.axis-hit {
+  cursor: pointer;
+}
+.axis-tick-line {
+  transition: stroke 150ms ease-out, stroke-width 150ms ease-out, opacity 150ms ease-out;
+}
+.axis-label-val,
+.axis-label-name {
+  font-size: 12px;
+  user-select: none;
+  transition: fill 150ms ease-out, opacity 150ms ease-out;
+}
+.axis-label-val {
+  font-variant-numeric: tabular-nums;
+}
+
+.viewer-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  font-size: 12px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-secondary);
+  color: var(--color-muted-foreground);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
