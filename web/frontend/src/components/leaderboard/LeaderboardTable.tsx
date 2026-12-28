@@ -592,6 +592,27 @@ export function LeaderboardTable({ data }: Props) {
         <p>L3/L2/L1 — ошибки уровня 3 (критичные), 2 (обычные), 1 (незначительные) на 1000 токенов o200k_base.</p>
         <p>Взвеш./1K = L3×2 + L2×1 + L1×0.5 на 1000 токенов. Взвеш./ответ — та же метрика на средний ответ.</p>
         <p>± — стандартная ошибка (SE) по серии прогонов.</p>
+        <p className="pt-1 flex items-center flex-wrap gap-x-2 gap-y-1">
+          <span>Если хотите предложить модель для добавления — открывайте issue/PR на GitHub.</span>
+          <span className="opacity-40">·</span>
+          <a
+            href="https://github.com/kristaller486/RuQualBench"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-primary hover:underline font-medium"
+          >
+            GitHub
+          </a>
+          <span className="opacity-40">·</span>
+          <a
+            href="https://t.me/krists"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-primary hover:underline font-medium"
+          >
+            Telegram
+          </a>
+        </p>
       </div>
 
       {popover && popoverEntry && (popoverEntry.variants?.length ?? 0) > 1 && (

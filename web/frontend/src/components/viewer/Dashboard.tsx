@@ -121,9 +121,9 @@ export function Dashboard({ data, summary }: Props) {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-card border border-border rounded-lg p-4">
           <h3 className="text-sm font-medium mb-3">Распределение типов ошибок</h3>
-          <div className="flex flex-col sm:flex-row items-center gap-4">
-            <div className="w-full sm:w-[220px] shrink-0">
-              <ResponsiveContainer width="100%" height={220}>
+          <div className="flex flex-col sm:flex-row items-center gap-6">
+            <div className="w-[196px] h-[196px] shrink-0 overflow-hidden">
+              <ResponsiveContainer width={196} height={196}>
                 <PieChart>
                   <Pie
                     data={errorTypeData}
@@ -131,8 +131,8 @@ export function Dashboard({ data, summary }: Props) {
                     nameKey="name"
                     cx="50%"
                     cy="50%"
-                    outerRadius={88}
-                    innerRadius={48}
+                    outerRadius={82}
+                    innerRadius={44}
                     paddingAngle={2}
                     stroke="var(--color-card)"
                     strokeWidth={2}
