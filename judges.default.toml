@@ -48,3 +48,4 @@ judge_mode = "high_compute"
 max_tokens = 131072
 max_workers = 20
 timeout = 3600
+extra_body = { reasoning_effort = "max" }
