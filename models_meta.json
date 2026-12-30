@@ -434,6 +434,15 @@
         "params": "35B (A3B) + 20B PLE"
       }
     },
+    "Muse-Glimmer-1.5-30B": {
+      "enabled": true,
+      "tags": {
+        "hf_url": "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B",
+        "license": "Apache-2.0",
+        "api": "OpenRouter (DeepInfra fp4)",
+        "params": "29.6B"
+      }
+    },
     "Muse-Glimmer-30B": {
       "enabled": true,
       "tags": {
